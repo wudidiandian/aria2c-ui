@@ -2,6 +2,8 @@ import json
 import logging
 import threading
 import time
+import shutil
+from .storage import atomic_json
 from pathlib import Path
 from typing import List, Set
 
@@ -31,6 +33,7 @@ class HistoryStore:
         self._lock = threading.Lock()
         self._entries: dict = {}
         self._deleted: dict = {}  # gid -> 删除时间戳（保持插入序）
+        self.warning = None
         self._load()
 
     def _load(self):
@@ -39,23 +42,37 @@ class HistoryStore:
         try:
             with open(self._path, "r", encoding="utf-8") as f:
                 data = json.load(f)
-            if isinstance(data, list):
-                # 旧格式（纯任务列表）
-                self._entries = {d.get("gid", ""): d for d in data if isinstance(d, dict)}
-            elif isinstance(data, dict):
-                self._entries = data.get("tasks", {}) or {}
-                self._deleted = data.get("deleted", {}) or {}
-        except Exception as e:
-            logger.warning("读取任务历史失败（忽略）: %s", e)
-            self._entries = {}
+            entries = data if isinstance(data, list) else data["tasks"].values()
+            if isinstance(data, dict):
+                deleted = data.get("deleted", {})
+                if isinstance(deleted, dict):
+                    self._deleted = deleted
+            for entry in entries:
+                try:
+                    task = DownloadTask.model_validate(entry)
+                    if task.gid and task.gid not in self._deleted:
+                        self._entries[task.gid] = task.model_dump()
+                except ValueError:
+                    self.warning = "部分历史记录损坏，已跳过"
+        except (ValueError, OSError, AttributeError, TypeError, KeyError):
+            self.warning = "无法读取任务历史"
+        if self.warning:
+            logger.warning(self.warning)
+            try:
+                shutil.copy2(self._path, self._path.with_suffix(".bad.json"))
+            except OSError:
+                logger.warning("历史备份失败")
 
     def _save(self):
         try:
-            self._path.parent.mkdir(parents=True, exist_ok=True)
-            with open(self._path, "w", encoding="utf-8") as f:
-                json.dump({"tasks": self._entries, "deleted": self._deleted}, f, ensure_ascii=False, indent=1)
-        except Exception as e:
-            logger.warning("写入任务历史失败: %s", e)
+            atomic_json(self._path, {"tasks": self._entries, "deleted": self._deleted})
+            if self.warning == "任务历史写入失败":
+                self.warning = None
+            return True
+        except OSError:
+            self.warning = "任务历史写入失败"
+            logger.exception(self.warning)
+            return False
 
     def record(self, tasks: List[DownloadTask]):
         """把 complete/error 任务记入历史；removed 任务从历史中清除"""
@@ -78,7 +95,7 @@ class HistoryStore:
                 for gid in list(self._entries.keys())[: len(self._entries) - MAX_HISTORY]:
                     del self._entries[gid]
 
-            if changed:
+            if changed or self.warning == "任务历史写入失败":
                 self._save()
 
     def remove(self, gid: str):
@@ -91,7 +108,7 @@ class HistoryStore:
                         del self._deleted[old]
             if gid in self._entries:
                 del self._entries[gid]
-            self._save()
+            return self._save()
 
     def deleted_gids(self) -> Set[str]:
         with self._lock:

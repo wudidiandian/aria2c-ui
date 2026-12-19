@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <style>
+    body { width: 260px; margin: 0; padding: 14px; font: 13px/1.5 system-ui, "Segoe UI", sans-serif; color: #1f2328; }
+    .row { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+    .status { display: flex; align-items: center; gap: 8px; font-weight: 600; }
+    .dot { width: 9px; height: 9px; border-radius: 50%; background: #d1242f; }
+    .dot.ok { background: #1a7f37; }
+    .muted { color: #656d76; font-size: 12px; margin-top: 10px; line-height: 1.5; }
+    label { cursor: pointer; }
+  </style>
+</head>
+<body>
+  <div class="row">
+    <div class="status"><span class="dot" id="dot"></span><span id="statusText">检查中…</span></div>
+  </div>
+  <div class="row" style="margin-top: 12px;">
+    <label><input type="checkbox" id="intercept"> 自动拦截浏览器下载</label>
+  </div>
+  <p class="muted">提示：自动拦截无法携带网站登录 Cookie，需登录的站点请关闭接管并使用浏览器下载。</p>
+  <script src="popup.js"></script>
+</body>
+</html>

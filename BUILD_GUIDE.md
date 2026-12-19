@@ -13,7 +13,7 @@
 ### 1. 安装依赖
 
 ```bash
-pip install -r requirements.txt
+pip install -r requirements-dev.txt
 ```
 
 ### 2. 创建应用程序图标（可选）
@@ -48,7 +48,7 @@ python build.py onefile
 python build.py installer
 ```
 
-输出：`installer/Aria2cUI-1.0.0-Setup.exe`
+输出：`installer/Aria2cUI-<version>-Setup.exe`
 
 ## 详细说明
 
@@ -56,19 +56,18 @@ python build.py installer
 
 `build.py installer` 命令会执行以下步骤：
 
-1. **清理** - 删除旧的构建文件
-2. **安装依赖** - 确保所有 Python 包已安装
+1. 检查本地下载引擎和构建环境
+2. 先构建支持标准输入输出的 Native Messaging Host，随主程序打包
 3. **构建 EXE** - 使用 PyInstaller 打包
 4. **创建图标** - 生成应用程序图标（如果不存在）
 5. **编译安装包** - 使用 Inno Setup 创建安装程序
 
 ### 安装包特性
 
-- ✓ 中文安装界面
 - ✓ 桌面快捷方式（可选）
 - ✓ 开始菜单快捷方式
 - ✓ 自动卸载程序
-- ✓ 清理下载文件和配置
+- ✓ 卸载时保留用户下载和配置
 
 ### 文件说明
 

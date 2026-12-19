@@ -2,7 +2,9 @@
 ; 使用 Inno Setup 编译
 
 #define MyAppName "Aria2c UI"
-#define MyAppVersion "1.1.0"
+#ifndef MyAppVersion
+  #error Run python build.py installer to supply the app version
+#endif
 #define MyAppPublisher "wudidiandian"
 #define MyAppURL "https://github.com/wudidiandian/aria2c-ui"
 #define MyAppExeName "Aria2cUI.exe"
@@ -41,8 +43,6 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 Name: "quicklaunchicon"; Description: "{cm:CreateQuickLaunchIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked; OnlyBelowVersion: 6.1; Check: not IsAdminInstallMode
 
 [Files]
-; 主程序文件
-Source: "dist\Aria2cUI\{#MyAppExeName}"; DestDir: "{app}"; Flags: ignoreversion
 ; 依赖文件
 Source: "dist\Aria2cUI\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 ; 注意: 不要在任何共享系统文件上使用 "Flags: ignoreversion"

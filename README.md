@@ -17,7 +17,7 @@
 
 ---
 
-Aria2c UI 是一个基于 [aria2c](https://github.com/aria2/aria2) 的桌面下载器：pywebview 窗口 + 原生 Web 前端 + 内置 aria2c 引擎。**单文件 18 MB，解压即用，界面完全离线，数据全部存放在用户目录。**
+Aria2c UI 是一个基于 [aria2c](https://github.com/aria2/aria2) 的桌面下载器：pywebview 窗口 + 原生 Web 前端 + 内置 aria2c 引擎。**单文件发行，解压即用，界面完全离线，数据全部存放在用户目录。**
 
 ## 截图
 
@@ -39,6 +39,9 @@ Aria2c UI 是一个基于 [aria2c](https://github.com/aria2/aria2) 的桌面下�
 - **任务管理**：暂停/继续/删除（含批量），按状态筛选，打开文件所在目录
 - **全局设置**：并发任务数、默认连接/分片数、全局限速，保存立即生效
 - **进程安全**：Job Object 内核级绑定，宿主进程无论怎么退出都不会残留 aria2c 孤儿进程；引擎意外崩溃自动重启
+- **浏览器接管下载**：内置 Chrome / Edge 扩展，右键「用 Aria2cUI 下载」或自动拦截浏览器下载（Native Messaging 直连，无本地 HTTP 服务）
+- **多语言**：界面支持简体中文 / English，默认跟随系统，可在设置中切换
+- **代理支持**：跟随 Windows 系统代理或指定 HTTP 代理（可下载 HTTPS 资源）。内置引擎不接受 SOCKS5 代理地址。
 - **删除即彻底删除**：已删除任务永久清除（墓碑机制），重启不复活
 
 ## 安装
@@ -76,6 +79,7 @@ pip install -r requirements-dev.txt   # 含 PyInstaller
 python build.py onefile   # 单文件版（推荐分发）
 python build.py build     # 文件夹版（启动更快）
 python build.py installer # Inno Setup 安装包（需预装 Inno Setup 6）
+python build.py nativehost # 单独构建浏览器组件，以上三种构建均已自动包含
 
 python build.py clean     # 清理构建产物
 ```
@@ -83,6 +87,12 @@ python build.py clean     # 清理构建产物
 自定义图标：准备一张 1024x1024 透明背景 PNG 放到 `assets/icon-source.png`，运行 `python create_icon.py` 自动生成全套尺寸的 ico。
 
 详见 [BUILD_GUIDE.md](BUILD_GUIDE.md)。
+
+## 下载速度与接管
+
+粘贴 Hugging Face 链接后可对本批任务选择单连接或 4 路下载。观察任务卡的实际连接数与最近约 15 秒均速。若临近完成时连接数减少、剩余分片变慢，可用单连接做对照。比较浏览器时请保持相同代理、相同文件和相近的测试时段。详见 [测速记录](docs/DOWNLOAD_SPEED.md)。
+
+升级后在设置中点击“安装 / 修复浏览器集成”，再到 Chrome / Edge 扩展页重新加载扩展。自动接管默认关闭，依赖网站登录态的下载请保留在浏览器中。切换 BT 做种策略时，如果界面提示重启，请重启应用后再添加种子。
 
 ## 数据存储
 
@@ -131,10 +141,13 @@ aria2c-ui/
 │   │   ├── main.py         # 入口：pywebview 窗口 + js_api + 推送线程
 │   │   ├── aria2_client.py # aria2 RPC 客户端（类型化错误、幂等操作）
 │   │   ├── aria2_process.py# 进程管理（Job Object / 健康检查 / 自动重启）
+│   │   ├── browser_integration.py # 浏览器扩展集成（Native Messaging 注册）
 │   │   ├── config.py       # 配置（%APPDATA%\Aria2cUI）
 │   │   ├── history.py      # 任务历史 + 删除墓碑
 │   │   └── models.py       # Pydantic 数据模型
-│   └── frontend/           # Web 前端（零依赖、离线可用）
+│   ├── extension/          # Chrome / Edge 浏览器扩展（MV3）
+│   ├── native_host/        # Native Messaging Host（浏览器 → aria2 RPC 桥接）
+│   └── frontend/           # Web 前端（零依赖、离线可用、i18n 中英双语）
 ├── assets/                 # 图标源图与 ico
 ├── build.py                # 构建脚本
 ├── create_icon.py          # 图标生成（支持高清源图）
@@ -146,8 +159,8 @@ aria2c-ui/
 - [x] Windows 单文件便携版
 - [x] BT 任务增强：种子文件、做种管理
 - [x] BT 文件选择下载（多文件种子选择性下载部分文件）
-- [ ] 浏览器接管下载（浏览器扩展）
-- [ ] 多语言（i18n）
+- [x] 浏览器接管下载（Chrome / Edge 扩展）
+- [x] 多语言（简体中文 / English）
 - [ ] Linux / macOS 支持（aria2c 换平台二进制，进程管理适配，架构已预留）
 - [ ] 下载队列排序与批量编辑
 

@@ -43,21 +43,24 @@ const state = {
   aria2Ok: false,
   aria2Error: null,
   appVersion: '',
+  submitting: false,
+  torrentRevision: 0,
+  torrentReady: false,
+  aria2Info: null,
   torrentFile: null,   // 新建任务弹窗中已选择的 .torrent 文件路径
   torrentFiles: [],    // 所选种子的文件列表（多文件种子，供选择性下载）
   fileTaskGid: null,   // 正在修改文件选择的 BT 任务 gid
 };
 
-const STATUS_TEXT = {
-  active: '下载中', waiting: '等待中', paused: '已暂停',
-  error: '出错', complete: '已完成', removed: '已移除',
-};
+function statusText(status) {
+  return I18N.t(`status.${status}`) === `status.${status}` ? status : I18N.t(`status.${status}`);
+}
 
 /* ---------- 后端桥接 ---------- */
 
 async function callApi(method, ...args) {
   if (!window.pywebview || !window.pywebview.api) {
-    throw new Error('后端尚未就绪');
+    throw new Error(I18N.t('err.backendNotReady'));
   }
   return await window.pywebview.api[method](...args);
 }
@@ -65,7 +68,10 @@ async function callApi(method, ...args) {
 async function callWithToast(method, ...args) {
   try {
     const result = await callApi(method, ...args);
-    if (result && result.message) toast(result.message, 'ok');
+    if (result?.message) {
+      const key = method === 'resume_task' ? 'action.' + result.status : 'action.' + method;
+      toast(I18N.t(key) === key ? result.message : I18N.t(key));
+    }
     return result;
   } catch (e) {
     toast(cleanError(e), 'error');
@@ -84,10 +90,28 @@ function cleanError(e) {
 
 const taskCards = new Map(); // gid -> {card, refs}
 
+function applyCardTitles(refs) {
+  refs.pause.title = I18N.t('title.pause');
+  refs.resume.title = I18N.t('title.resume');
+  refs.files.title = I18N.t('title.files');
+  refs.folder.title = I18N.t('title.folder');
+  refs.del.title = I18N.t('title.delete');
+}
+
+/* 语言切换：刷新静态节点后，重建所有任务卡片（动态文案随语言变化） */
+window.__onLanguageChanged = () => {
+  for (const [gid, entry] of taskCards) {
+    entry.card.remove();
+    taskCards.delete(gid);
+  }
+  if (state.aria2Info) applyData({ aria2: state.aria2Info, app_version: state.appVersion });
+  render();
+};
+
 function statusBadge(status) {
   const el = document.createElement('span');
   el.className = `status-badge status-${status}`;
-  el.textContent = STATUS_TEXT[status] || status;
+  el.textContent = statusText(status);
   return el;
 }
 
@@ -107,11 +131,11 @@ function createCard(task) {
       <span class="meta-item speed"></span>
       <span class="meta-item conn"></span>
       <div class="task-actions">
-        <button class="icon-btn act-pause" title="暂停"></button>
-        <button class="icon-btn act-resume" title="继续"></button>
-        <button class="icon-btn act-files" title="选择文件"></button>
-        <button class="icon-btn act-folder" title="打开目录"></button>
-        <button class="icon-btn danger act-delete" title="删除"></button>
+        <button class="icon-btn act-pause"></button>
+        <button class="icon-btn act-resume"></button>
+        <button class="icon-btn act-files"></button>
+        <button class="icon-btn act-folder"></button>
+        <button class="icon-btn danger act-delete"></button>
       </div>
     </div>
     <div class="task-error"></div>`;
@@ -137,13 +161,14 @@ function createCard(task) {
   refs.files.innerHTML = filesSvg();
   refs.folder.innerHTML = folderSvg();
   refs.del.innerHTML = trashSvg();
+  applyCardTitles(refs);
 
   refs.pause.addEventListener('click', () => callWithToast('pause_task', task.gid));
   refs.resume.addEventListener('click', () => callWithToast('resume_task', task.gid));
   refs.files.addEventListener('click', () => openTaskFiles(task));
   refs.del.addEventListener('click', async () => {
     const name = displayName(task);
-    if (confirm(`确定删除任务「${name}」吗？`)) {
+    if (confirm(I18N.t('confirm.deleteTask', { name }))) {
       await callWithToast('remove_task', task.gid);
     }
   });
@@ -172,7 +197,7 @@ function updateCard(task) {
 
   // 状态徽章
   const badge = refs.head.querySelector('.status-badge');
-  const badgeText = STATUS_TEXT[task.status] || task.status;
+  const badgeText = statusText(task.status);
   if (!badge || badge.textContent !== badgeText) {
     if (badge) badge.remove();
     refs.head.appendChild(statusBadge(task.status));
@@ -185,13 +210,28 @@ function updateCard(task) {
   refs.size.textContent = `${fmtBytes(task.completed_length)} / ${fmtBytes(task.total_length)}`;
   refs.speed.textContent = task.status === 'active' ? fmtSpeed(task.download_speed) : '';
   refs.speed.hidden = task.status !== 'active';
+  if (task.status === 'active' && !task.is_bittorrent) {
+    const now = performance.now();
+    const samples = entry.samples ??= [];
+    while (samples.length && (now - samples[0].time > 16000 || samples[0].bytes > task.completed_length))
+      samples.shift();
+    if (!samples.length || now - samples[samples.length - 1].time >= 500)
+      samples.push({time: now, bytes: task.completed_length});
+    const seconds = (now - samples[0].time) / 1000;
+    if (seconds >= 2) {
+      const mean = (task.completed_length - samples[0].bytes) / seconds;
+      refs.speed.textContent += ' · ' + I18N.t('speed.average', { s: Math.round(seconds), speed: fmtSpeed(mean) });
+    }
+  } else {
+    entry.samples = [];
+  }
   refs.conn.textContent = btMetaText(task);
   refs.err.textContent = task.error_message || '';
   refs.err.hidden = !task.error_message;
 
   // 按钮显隐
-  refs.pause.hidden = task.status !== 'active';
-  refs.resume.hidden = task.status !== 'paused' && task.status !== 'waiting';
+  refs.pause.hidden = !['active', 'waiting'].includes(task.status);
+  refs.resume.hidden = task.status !== 'paused';
   // 多文件 BT 任务的「选择文件」按钮（下载中/等待/已暂停时可修改）
   refs.files.hidden = !(
     task.is_bittorrent && task.num_files > 1 &&
@@ -203,25 +243,27 @@ function updateCard(task) {
 /* BT 任务元信息：做种中 / 做种人数 / 分享率 */
 function btMetaText(task) {
   if (!task.is_bittorrent) {
-    return task.connections ? `连接 ${task.connections}` : '';
+    return task.connections ? I18N.t('conn.n', { n: task.connections }) : '';
   }
   // 元数据获取中：总大小未知
   if (!task.total_length && task.status === 'active') {
-    return 'BT · 获取元数据中…';
+    return I18N.t('bt.metaFetching');
   }
   const parts = [];
   const done = task.status === 'complete' || task.progress >= 100;
   if (done && task.status === 'active') {
-    parts.push(task.upload_speed > 0 ? `做种中 ↑ ${fmtSpeed(task.upload_speed)}` : '做种中（等待 Peer）');
+    parts.push(task.upload_speed > 0
+      ? I18N.t('bt.seedingSpeed', { speed: fmtSpeed(task.upload_speed) })
+      : I18N.t('bt.seedingWait'));
   }
   if (task.num_seeders != null && task.status === 'active') {
-    parts.push(`做种 ${task.num_seeders}`);
+    parts.push(I18N.t('bt.seeders', { n: task.num_seeders }));
   }
   if (done && task.total_length > 0) {
-    parts.push(`分享率 ${(task.completed_length / task.total_length).toFixed(2)}`);
+    parts.push(I18N.t('bt.ratio', { r: task.upload_length != null && task.completed_length > 0 ? (task.upload_length / task.completed_length).toFixed(2) : '—' }));
   }
   if (task.num_files != null && task.num_files > 1) {
-    parts.push(`${task.num_files} 个文件`);
+    parts.push(I18N.t('bt.nFiles', { n: task.num_files }));
   }
   return parts.join(' · ');
 }
@@ -261,27 +303,38 @@ function render() {
 
 function applyData(payload) {
   if (payload.config) state.config = payload.config;
+  if ('history_warning' in payload) {
+    if (payload.history_warning && payload.history_warning !== state.historyWarning)
+      toast(payload.history_warning, 'error');
+    state.historyWarning = payload.history_warning;
+  }
   if (payload.app_version) {
     state.appVersion = payload.app_version;
-    $('#appVersion').textContent = `版本 v${payload.app_version}`;
+    $('#appVersion').textContent = I18N.t('version', { v: payload.app_version });
   }
   if (payload.tasks) {
     state.tasks = payload.tasks;
   }
   if (payload.aria2) {
     const info = payload.aria2;
+    state.aria2Info = info;
     state.aria2Ok = !!info.ok;
+    if (!info.ok) for (const {refs} of taskCards.values()) refs.speed.hidden = true;
     state.aria2Error = info.error;
     const starting = !!info.starting && !info.ok;
     const dot = $('#connDot');
     dot.className = `dot ${state.aria2Ok ? 'ok' : (starting ? 'warn' : '')}`;
-    $('#connText').textContent = state.aria2Ok ? '已连接' : (starting ? '启动中' : '未连接');
+    $('#connText').textContent = state.aria2Ok
+      ? I18N.t('conn.ok')
+      : (starting ? I18N.t('conn.starting') : I18N.t('conn.lost'));
     const banner = $('#offlineBanner');
     banner.hidden = state.aria2Ok;
     banner.classList.toggle('starting', starting);
     $('#offlineText').textContent = state.aria2Ok
       ? ''
-      : (starting ? 'aria2c 启动中，请稍候…' : `aria2c 连接异常：${info.error || '未知错误'}`);
+      : (starting
+        ? I18N.t('banner.starting')
+        : I18N.t('banner.error', { err: info.error || I18N.t('err.unknown') }));
   }
   if (payload.stats) {
     $('#speedText').textContent = fmtSpeed(payload.stats.download_speed || 0);
@@ -323,8 +376,8 @@ document.querySelectorAll('.modal-mask').forEach((mask) => {
 /* ---------- 新建任务 ---------- */
 
 function openNewTask() {
-  setTorrentChip(null); // 清除上次的种子文件选择
   $('#taskUrls').value = '';
+  setTorrentChip(null);
   $('#taskSaveDir').value = state.config?.default_download_dir || '';
   $('#taskConnections').value = state.config?.default_connections ?? 16;
   $('#taskSplits').value = state.config?.default_splits ?? 16;
@@ -337,17 +390,19 @@ function openNewTask() {
 async function chooseTorrent() {
   try {
     const path = await callApi('select_torrent_file');
-    setTorrentChip(path || null);
-    if (path) await loadTorrentFiles(path);
+    if (!path) return;
+    setTorrentChip(path);
+    await loadTorrentFiles(path, state.torrentRevision);
   } catch (e) {
     toast(cleanError(e), 'error');
   }
 }
 
 /* 解析所选种子：多文件种子显示文件列表供勾选，单文件种子跳过 */
-async function loadTorrentFiles(path) {
+async function loadTorrentFiles(path, revision) {
   try {
     const meta = await callApi('parse_torrent_file', { path });
+    if (revision !== state.torrentRevision) return;
     if (meta.is_multi && meta.files.length > 1) {
       state.torrentFiles = meta.files;
       buildFileList($('#newFileList'), meta.files, () => true);
@@ -356,35 +411,57 @@ async function loadTorrentFiles(path) {
       state.torrentFiles = [];
       $('#torrentFiles').hidden = true;
     }
+    state.torrentReady = true;
+    $('#btnSubmitTask').disabled = false;
   } catch (e) {
-    // 解析失败不阻塞任务创建：仍按全量下载
+    if (revision !== state.torrentRevision) return;
     state.torrentFiles = [];
     $('#torrentFiles').hidden = true;
-    toast(`读取种子文件列表失败：${cleanError(e)}`, 'error');
+    toast(`${I18N.t('err.torrentFiles', { err: cleanError(e) })}`, 'error');
   }
 }
 
 function setTorrentChip(path) {
+  state.torrentRevision++;
   state.torrentFile = path;
+  state.torrentFiles = [];
+  state.torrentReady = false;
+  $('#torrentFiles').hidden = true;
+  $('#btnSubmitTask').disabled = !!path || state.submitting;
+  $('#taskUrls').disabled = !!path;
+  $('#hfOptions').hidden = !!path || !isHuggingFace();
+  for (const id of ['taskConnections', 'taskSplits', 'taskMaxSpeed', 'taskFilename'])
+    $('#' + id).disabled = !!path;
   const chip = $('#torrentChip');
   if (path) {
     const name = path.split(/[\\/]/).pop();
     chip.textContent = `✕ ${name}`;
-    chip.title = `${path}\n（点击取消选择）`;
+    chip.title = `${path}\n${I18N.t('chip.clickCancel')}`;
     chip.hidden = false;
     // 种子任务不需要连接数/分片数等 HTTP 专属项
-    $('#taskUrls').placeholder = '已选择种子文件，链接输入框将被忽略';
+    $('#taskUrls').placeholder = I18N.t('newTask.torrentSelected');
   } else {
     state.torrentFiles = [];
     $('#torrentFiles').hidden = true;
     chip.hidden = true;
     chip.textContent = '';
-    $('#taskUrls').placeholder =
-      '每行一个链接，每行将创建为独立任务\nhttps://example.com/file.zip\nmagnet:?xt=urn:btih:...（支持磁力/BT）';
+    $('#taskUrls').placeholder = I18N.t('newTask.urlsPlaceholder');
   }
 }
 
 async function submitTask() {
+  if (state.submitting || (state.torrentFile && !state.torrentReady)) return;
+  state.submitting = true;
+  $('#btnSubmitTask').disabled = true;
+  try {
+    await createTask();
+  } finally {
+    state.submitting = false;
+    $('#btnSubmitTask').disabled = !!state.torrentFile && !state.torrentReady;
+  }
+}
+
+async function createTask() {
   // 种子文件优先：选择了 .torrent 则忽略链接输入
   if (state.torrentFile) {
     const payload = {
@@ -394,7 +471,7 @@ async function submitTask() {
     // 多文件种子：仅下载勾选的文件（全部勾选时不传，等同全量）
     if (state.torrentFiles.length > 0) {
       const indices = selectedIndices($('#newFileList'));
-      if (indices.length === 0) { toast('请至少勾选一个要下载的文件', 'error'); return; }
+      if (indices.length === 0) { toast(I18N.t('err.selectOneFile'), 'error'); return; }
       if (indices.length < state.torrentFiles.length) payload.files = indices;
     }
     try {
@@ -406,7 +483,7 @@ async function submitTask() {
 
   const urlsText = $('#taskUrls').value.trim();
   const urls = urlsText.split('\n').map(u => u.trim()).filter(Boolean);
-  if (urls.length === 0) { toast('请至少输入一个下载链接，或选择种子文件', 'error'); return; }
+  if (urls.length === 0) { toast(I18N.t('err.needUrl'), 'error'); return; }
 
   const payload = {
     urls,
@@ -420,15 +497,22 @@ async function submitTask() {
   if (maxSpeed) payload.max_speed = maxSpeed;
 
   try {
-    await callWithToast('create_task', payload);
+    const result = await callApi('create_task', payload);
+    const failed = result.failed || [];
+    if (failed.length) {
+      $('#taskUrls').value = failed.map(f => urls[f.index]).join('\n');
+      toast(I18N.t('action.partial', { n: result.count, failed: failed.length, err: failed[0].error }), 'error');
+      return;
+    }
+    toast(I18N.t('action.created', { n: result.count }));
     closeModal('newTaskModal');
-  } catch (_) { /* 错误已提示 */ }
+  } catch (e) { toast(cleanError(e), 'error'); }
 }
 
 function clampInt(v, min, max, dflt) {
   const n = parseInt(v, 10);
   if (!Number.isFinite(n)) return dflt;
-  return Math.min(max, Math.max(1, n));
+  return Math.min(max, Math.max(min, n));
 }
 
 /* ---------- BT 文件选择（新建种子任务 / 已有任务共用渲染） ---------- */
@@ -487,7 +571,7 @@ function updateFileSummary(scope) {
     master.indeterminate = sel > 0 && sel < rows.length;
   }
   scope.querySelector('.file-summary').textContent =
-    `已选 ${sel}/${rows.length} · ${fmtBytes(size)}`;
+    I18N.t('files.selected', { sel, total: rows.length, size: fmtBytes(size) });
 }
 
 function selectedIndices(listEl) {
@@ -511,7 +595,7 @@ async function openTaskFiles(task) {
 async function saveTaskFiles() {
   if (!state.fileTaskGid) return;
   const indices = selectedIndices($('#btFileList'));
-  if (indices.length === 0) { toast('请至少勾选一个要下载的文件', 'error'); return; }
+  if (indices.length === 0) { toast(I18N.t('err.selectOneFile'), 'error'); return; }
   try {
     await callWithToast('set_task_files', state.fileTaskGid, indices);
     closeModal('btFilesModal');
@@ -522,7 +606,7 @@ async function saveTaskFiles() {
 
 // 三种做种分享模式 → aria2 启动参数（--seed-ratio / --seed-time，任一先到即停）
 const SEED_PRESETS = {
-  none:     { ratio: 0.01, time: 1 },  // 下载完成后至多 1 分钟内停止上传
+  none:     { ratio: 0,    time: -1 }, // 引擎显式 seed-time=0
   standard: { ratio: 1.0,  time: 0 },  // 上传到下载量的 100% 后停止
   deep:     { ratio: 0,    time: 0 },  // 不限量永久做种，直到删除任务
 };
@@ -539,13 +623,14 @@ function setSeedPresetUI(preset) {
     card.classList.toggle('active', card.dataset.preset === preset);
   });
   $('#seedAdv').classList.toggle('is-custom', preset === null);
+  $('#seedAdv').hidden = preset === 'none';
 }
 
 function applySeedPreset(key) {
   const p = SEED_PRESETS[key];
   if (!p) return;
   $('#cfgSeedRatio').value = p.ratio;
-  $('#cfgSeedTime').value = p.time;
+  $('#cfgSeedTime').value = Math.max(0, p.time);
   setSeedPresetUI(key);
 }
 
@@ -557,20 +642,25 @@ function syncPresetFromInputs() {
 
 function openSettings() {
   const c = state.config || {};
+  $('#cfgLanguage').value = c.language || '';
   $('#cfgDownloadDir').value = c.default_download_dir || '';
   $('#cfgConnections').value = c.default_connections ?? 16;
   $('#cfgSplits').value = c.default_splits ?? 16;
   $('#cfgConcurrent').value = c.max_concurrent_downloads ?? 5;
   $('#cfgLimit').value = c.max_overall_download_limit || '';
+  $('#cfgProxyMode').value = c.proxy_mode || 'none';
+  $('#cfgProxyUrl').value = c.proxy_url || '';
+  updateProxyUrlVisibility();
   // BT / 做种：按比率/时长反推分享模式
   const ratio = c.bt_seed_ratio ?? 1;
   const time = c.bt_seed_time ?? 0;
   $('#cfgSeedRatio').value = ratio;
-  $('#cfgSeedTime').value = time;
+  $('#cfgSeedTime').value = Math.max(0, time);
   setSeedPresetUI(detectSeedPreset(ratio, time));
   $('#cfgBtPort').value = c.bt_listen_port || '6881-6999';
   $('#cfgDht').checked = c.bt_enable_dht !== false;
   $('#cfgTrackers').value = c.bt_trackers || '';
+  refreshBrowserStatus();
   openModal('settingsModal');
 }
 
@@ -585,20 +675,27 @@ async function browseConfigDir() {
 
 async function saveConfig() {
   try {
-    await callWithToast('save_config', {
+    const result = await callApi('save_config', {
+      language: $('#cfgLanguage').value || null,
       default_download_dir: $('#cfgDownloadDir').value,
       default_connections: clampInt($('#cfgConnections').value, 1, 16, 16),
       default_splits: clampInt($('#cfgSplits').value, 1, 16, 16),
       max_concurrent_downloads: clampInt($('#cfgConcurrent').value, 1, 20, 5),
       max_overall_download_limit: $('#cfgLimit').value.trim() || null,
+      proxy_mode: $('#cfgProxyMode').value || 'none',
+      proxy_url: $('#cfgProxyUrl').value.trim() || null,
       bt_seed_ratio: clampFloat($('#cfgSeedRatio').value, 0, 100, 1),
-      bt_seed_time: clampInt($('#cfgSeedTime').value, 0, 10080, 0),
+      bt_seed_time: $('#seedAdv').hidden ? -1 : clampInt($('#cfgSeedTime').value, 0, 10080, 0),
       bt_listen_port: $('#cfgBtPort').value.trim() || '6881-6999',
       bt_enable_dht: $('#cfgDht').checked,
       bt_trackers: $('#cfgTrackers').value.trim() || null,
     });
+    state.config = result.config;
+    I18N.setLanguage(state.config.language);
+    if (result.warning) toast(result.warning, 'error');
+    else toast(I18N.t(result.restart ? 'action.restart' : 'action.saved'));
     closeModal('settingsModal');
-  } catch (_) { /* 错误已提示 */ }
+  } catch (e) { toast(cleanError(e), 'error'); }
 }
 
 function clampFloat(v, min, max, dflt) {
@@ -607,9 +704,76 @@ function clampFloat(v, min, max, dflt) {
   return Math.min(max, Math.max(min, n));
 }
 
+function updateProxyUrlVisibility() {
+  const manual = $('#cfgProxyMode').value === 'manual';
+  const field = $('#proxyUrlField');
+  if (field) field.style.display = manual ? '' : 'none';
+}
+
+/* ---------- 浏览器扩展集成 ---------- */
+
+function setBrowserChip(sel, ok) {
+  const dot = $(sel);
+  if (!dot) return;
+  dot.classList.toggle('ok', !!ok);
+  const chip = dot.closest('.browser-chip');
+  chip.classList.toggle('ok', !!ok);
+  chip.title = ok ? I18N.t('browser.registered') : I18N.t('browser.notRegistered');
+}
+
+function renderBrowserStatus(status) {
+  setBrowserChip('#browserChromeDot', status && status.chrome);
+  setBrowserChip('#browserEdgeDot', status && status.edge);
+  $('#browserExtPath').value = (status && status.extension_dir) || '';
+}
+
+async function refreshBrowserStatus() {
+  try {
+    renderBrowserStatus(await callApi('get_browser_integration_status'));
+  } catch (_) { /* 静默：状态不可用不影响设置页 */ }
+}
+
+async function installBrowserIntegration() {
+  const btn = $('#btnInstallBrowser');
+  const original = btn.textContent;
+  btn.disabled = true;
+  btn.textContent = I18N.t('browser.installing');
+  try {
+    renderBrowserStatus(await callApi('install_browser_integration'));
+    toast(I18N.t('browser.installOk'), 'ok');
+  } catch (e) {
+    toast(I18N.t('browser.installFailed', { err: cleanError(e) }), 'error');
+  } finally {
+    btn.disabled = false;
+    btn.textContent = original;
+  }
+}
+
+async function copyExtPath() {
+  const path = $('#browserExtPath').value;
+  if (!path) return;
+  try {
+    await navigator.clipboard.writeText(path);
+    toast(I18N.t('browser.copied'), 'ok');
+  } catch (_) { /* 剪贴板不可用时静默 */ }
+}
+
 /* ---------- 事件绑定 ---------- */
 
+function isHuggingFace() {
+  return /^https?:\/\/(?:www\.)?huggingface\.co\//im.test($('#taskUrls').value.trim());
+}
+
 function bindEvents() {
+  $('#taskUrls').addEventListener('input', () => {
+    $('#hfOptions').hidden = !isHuggingFace();
+  });
+  for (const btn of document.querySelectorAll('[data-hf-count]')) {
+    btn.addEventListener('click', () => {
+      $('#taskConnections').value = btn.dataset.hfCount;
+      $('#taskSplits').value = btn.dataset.hfCount;
+    });
+  }
   $('#btnNewTask').addEventListener('click', openNewTask);
   $('#btnEmptyNew').addEventListener('click', openNewTask);
   $('#btnSubmitTask').addEventListener('click', submitTask);
@@ -625,6 +789,8 @@ function bindEvents() {
   $('#btnSettings').addEventListener('click', openSettings);
   $('#btnCfgBrowse').addEventListener('click', browseConfigDir);
   $('#btnSaveConfig').addEventListener('click', saveConfig);
+  $('#btnInstallBrowser').addEventListener('click', installBrowserIntegration);
+  $('#btnCopyExtPath').addEventListener('click', copyExtPath);
 
   // BT 文件选择：主控「全选」复选框 + 已有任务弹窗保存
   document.querySelectorAll('.file-master').forEach((master) => {
@@ -648,6 +814,7 @@ function bindEvents() {
   });
   $('#cfgSeedRatio').addEventListener('input', syncPresetFromInputs);
   $('#cfgSeedTime').addEventListener('input', syncPresetFromInputs);
+  $('#cfgProxyMode').addEventListener('change', updateProxyUrlVisibility);
 
   $('#btnPauseAll').addEventListener('click', () => callWithToast('pause_all'));
   $('#btnResumeAll').addEventListener('click', () => callWithToast('resume_all'));
@@ -686,19 +853,21 @@ function applyTheme() {
 async function waitForPywebview(timeoutMs = 8000) {
   const start = Date.now();
   while (!(window.pywebview && window.pywebview.api)) {
-    if (Date.now() - start > 8000) throw new Error('后端初始化超时');
+    if (Date.now() - start > timeoutMs) throw new Error(I18N.t('err.initTimeout'));
     await new Promise((r) => setTimeout(r, 100));
   }
 }
 
 async function bootstrap() {
   applyTheme();
+  I18N.setLanguage(null); // 先按系统语言渲染静态界面
   window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', applyTheme);
   bindEvents();
 
   try {
     await waitForPywebview();
     const payload = await window.pywebview.api.init();
+    I18N.setLanguage(payload.config?.language || null);
     applyData(payload);
   } catch (e) {
     toast(cleanError(e), 'error');

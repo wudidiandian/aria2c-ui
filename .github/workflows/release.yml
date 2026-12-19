@@ -31,15 +31,27 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt -r requirements-dev.txt
 
+      - name: Test frontend and extension
+        run: node --test tests/frontend.test.js
+
       - name: Build onefile exe
         run: python build.py onefile
         env:
           # CI 英文版 Windows 控制台默认 cp1252，无法编码 build.py 的中文输出
           PYTHONIOENCODING: utf-8
 
+      - name: Test downloads, restart and Native Messaging
+        run: python -m unittest discover -v
+        env:
+          PYTHONIOENCODING: utf-8
+
       - name: Verify artifact
         shell: pwsh
         run: |
+          $version = python -c "import src; print(src.__version__)"
+          if ($env:GITHUB_REF_NAME -ne "v$version") { throw "Release tag and app version disagree" }
+          python tools/verify_bundle.py
+          if ($LASTEXITCODE -ne 0) { throw "Incomplete executable" }
           if (-not (Test-Path dist/Aria2cUI.exe)) { throw "构建产物不存在" }
           "Aria2cUI.exe 大小: $([math]::Round((Get-Item dist/Aria2cUI.exe).Length/1MB,1)) MB"
 
@@ -47,7 +59,7 @@ jobs:
       - name: Prepare release notes
         shell: pwsh
         run: |
-          $tag = "${{ github.ref_name }}"
+          $tag = $env:GITHUB_REF_NAME
           $ver = $tag.Substring(1)
           $section = "Release $tag"
           $content = Get-Content CHANGELOG.md -Raw -Encoding utf8
@@ -57,12 +69,7 @@ jobs:
           }
           $tip = @'
           > [!NOTE]
-          > **首次运行被 Windows 或杀毒软件拦截？** 本应用暂未进行代码签名，属正常现象，任选其一即可：
-          > - 蓝色 SmartScreen 弹窗 → 点击 **更多信息** → **仍要运行**
-          > - 或右键 exe → **属性** → 勾选 **解除锁定** → 确定后再运行
-          > - 360 / 火绒 / 腾讯管家等报毒 → 选择「信任此文件」或加入白名单
-          >
-          > 下载后建议校验文件完整性，SHA256 见文末
+          > 此 Windows 版本尚未签名。请从本仓库下载并核对文末的 SHA-256 校验值。
           '@
           $hash = (Get-FileHash dist/Aria2cUI.exe -Algorithm SHA256).Hash.ToLower()
           $bt = '`'
@@ -74,7 +81,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: >
-          gh release create "${{ github.ref_name }}" dist/Aria2cUI.exe
-          --title "${{ github.ref_name }}"
+          gh release create "$env:GITHUB_REF_NAME" dist/Aria2cUI.exe
+          --title "$env:GITHUB_REF_NAME"
           --notes-file release_notes.md
           --verify-tag

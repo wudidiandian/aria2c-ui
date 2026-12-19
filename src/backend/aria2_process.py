@@ -1,4 +1,5 @@
 import ctypes
+import os
 import subprocess
 import time
 import socket
@@ -7,9 +8,8 @@ import threading
 from pathlib import Path
 from typing import Optional
 
-import psutil
 
-from .config import config_manager
+from .config import config_manager, parse_limit
 from .aria2_client import aria2_client
 
 logger = logging.getLogger(__name__)
@@ -90,7 +90,10 @@ def _attach_kill_on_close_job(process: subprocess.Popen) -> Optional[int]:
             kernel32.CloseHandle(job)
             return None
         try:
-            kernel32.AssignProcessToJobObject(job, handle)
+            if not kernel32.AssignProcessToJobObject(job, handle):
+                kernel32.CloseHandle(job)
+                logger.warning("无法绑定 aria2c 进程")
+                return None
         finally:
             kernel32.CloseHandle(handle)
         logger.info("aria2c 已绑定 Job Object（宿主退出时自动回收）")
@@ -117,6 +120,8 @@ class Aria2ProcessManager:
         self._state_lock = threading.Lock()
         self._stop_health = threading.Event()
         self._health_thread: Optional[threading.Thread] = None
+        self.started_bt = None
+        self._session_id = None
         self._restart_count = 0
         self._max_restart = 3
 
@@ -125,10 +130,23 @@ class Aria2ProcessManager:
     def start(self) -> None:
         """启动 aria2c（阻塞直到 RPC 可用），失败抛出 Aria2StartError"""
         with self._state_lock:
+            if self._stop_health.is_set():
+                return
+            if self.process and self.process.poll() is not None:
+                self._close_job()
+                self._close_log()
+                self.process = None
+            cfg = config_manager.config
+            if config_manager.load_error:
+                raise Aria2StartError(config_manager.load_error)
+            config_manager.validate(cfg)
             if self.is_rpc_alive():
                 logger.info("检测到可用的 aria2c RPC 服务，直接复用")
                 self.external = self.process is None
+                self._start_health_check()
                 return
+            if self.process is not None:
+                raise Aria2StartError("引擎正在运行，RPC 暂时不可用")
 
             aria2c_path = config_manager.get_aria2c_path()
             aria2c_file = Path(aria2c_path)
@@ -151,29 +169,46 @@ class Aria2ProcessManager:
 
             logger.info("启动 aria2c: %s", mask_secret(cmd))
             creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
-            self.process = subprocess.Popen(
-                [str(aria2c_file.absolute())] + cmd[1:],
-                stdout=self._log_file,
-                stderr=subprocess.STDOUT,
-                creationflags=creationflags,
-            )
+            env = self.download_environment()
+            try:
+                self.process = subprocess.Popen(
+                    [str(aria2c_file.absolute())] + cmd[1:], env=env,
+                    stdout=self._log_file, stderr=subprocess.STDOUT,
+                    creationflags=creationflags,
+                )
+            except OSError:
+                self._close_log()
+                raise
+            self.started_bt = (cfg.bt_listen_port, cfg.bt_enable_dht)
             self._job_handle = _attach_kill_on_close_job(self.process)
             self.external = False
 
-        # 等待 RPC 就绪（在锁外等待，避免阻塞 stop 等操作）
-        if self._wait_for_rpc(timeout=20):
-            logger.info("aria2c 启动成功，PID: %s", self.process.pid if self.process else "?")
-            self._start_health_check()
-        else:
-            tail = self._read_log_tail()
-            self.stop()
-            raise Aria2StartError(f"aria2c RPC 启动超时。{tail}")
+            # 停止事件可中断启动握手
+            if self._wait_for_rpc(timeout=20):
+                try:
+                    self._session_id = aria2_client.call("aria2.getSessionInfo", retries=0)["sessionId"]
+                except Exception:
+                    self._release_process()
+                    raise
+                logger.info("aria2c 启动成功，PID: %s", self.process.pid)
+                self._start_health_check()
+            else:
+                tail = self._read_log_tail()
+                self._release_process()
+                raise Aria2StartError(f"aria2c RPC 启动失败。{tail}")
+
+    @staticmethod
+    def download_environment():
+        return {k: v for k, v in os.environ.items()
+                if k.lower() not in ("http_proxy", "https_proxy", "ftp_proxy", "all_proxy", "no_proxy")}
 
     def _build_command(self, aria2c_file: Path) -> list:
         cfg = config_manager.config
         cmd = [
             str(aria2c_file.absolute()),
+            "--no-conf",
             "--enable-rpc=true",
+            "--rpc-max-request-size=16M",
             f"--rpc-listen-port={cfg.aria2_rpc_port}",
             "--rpc-listen-all=false",
             "--save-session-interval=30",
@@ -199,8 +234,9 @@ class Aria2ProcessManager:
             f"--listen-port={cfg.bt_listen_port}",
             f"--enable-dht={'true' if cfg.bt_enable_dht else 'false'}",
             f"--seed-ratio={cfg.bt_seed_ratio}",
-            f"--seed-time={cfg.bt_seed_time}",
         ]
+        if cfg.bt_seed_time:
+            cmd.append(f"--seed-time={max(0, cfg.bt_seed_time)}")
         if cfg.bt_trackers:
             # 每行一个 tracker，aria2 以逗号分隔接收
             trackers = ",".join(
@@ -209,7 +245,11 @@ class Aria2ProcessManager:
             if trackers:
                 cmd.append(f"--bt-tracker={trackers}")
         if cfg.max_overall_download_limit:
-            cmd.append(f"--max-overall-download-limit={cfg.max_overall_download_limit}")
+            cmd.append(f"--max-overall-download-limit={parse_limit(cfg.max_overall_download_limit)}")
+        proxy = config_manager.resolve_proxy()
+        if proxy:
+            cmd.append(f"--all-proxy={proxy}")
+            logger.info("已启用下载代理")
         if cfg.aria2_rpc_secret:
             cmd.append(f"--rpc-secret={cfg.aria2_rpc_secret}")
 
@@ -221,49 +261,42 @@ class Aria2ProcessManager:
         return cmd
 
     def stop(self):
-        """停止 aria2c：先 RPC 优雅关闭（保存会话），超时再强杀
-
-        即使 aria2c 是复用的外部实例，也尝试 RPC 优雅关闭，
-        保证"关闭本程序 = 不遗留下载引擎进程"。
-        """
+        """只关闭自己启动的进程。外部实例由其所有者管理。"""
+        self._stop_health.set()
         with self._state_lock:
-            self._stop_health.set()
-            process = self.process
-            self.process = None
-            self.external = False
+            self._release_process()
+        thread = self._health_thread
+        if thread and thread is not threading.current_thread():
+            thread.join(timeout=3)
 
-        # 优雅关闭（对外部复用的实例同样生效）
+    def _release_process(self):
+        process, self.process = self.process, None
+        self.external = False
         try:
-            if aria2_client.ping():
-                logger.info("正在停止 aria2c（RPC 优雅关闭）...")
-                aria2_client.shutdown()
-        except Exception as e:
-            logger.warning("RPC shutdown 调用失败: %s", e)
-
-        if process is None:
-            # 外部实例已通过 RPC 关闭，无需（也不能）强杀
+            if process is not None and process.poll() is None:
+                if self._owns_rpc() and process.poll() is None:
+                    aria2_client.shutdown()
+                try:
+                    process.wait(timeout=6)
+                except subprocess.TimeoutExpired:
+                    process.terminate()
+                    process.wait(timeout=3)
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            logger.warning("停止 aria2c 失败: %s", exc)
+        finally:
+            self._session_id = None
             self._close_job()
             self._close_log()
-            return
 
+    def _owns_rpc(self):
+        # 记录并核对当前引擎会话，不依赖读取系统的 TCP 表权限。
+        if not self._session_id:
+            return False
         try:
-            proc = psutil.Process(process.pid)
-            try:
-                proc.wait(timeout=5)
-                logger.info("aria2c 已优雅退出，会话已保存")
-            except psutil.TimeoutExpired:
-                logger.warning("aria2c 优雅退出超时，强制结束")
-                proc.terminate()
-                try:
-                    proc.wait(timeout=3)
-                except psutil.TimeoutExpired:
-                    proc.kill()
-        except psutil.NoSuchProcess:
-            pass
-        except Exception as e:
-            logger.warning("停止 aria2c 时出错: %s", e)
-        self._close_job()
-        self._close_log()
+            current = aria2_client.call("aria2.getSessionInfo", retries=0, timeout=2)
+            return current.get("sessionId") == self._session_id
+        except Exception:
+            return False
 
     def _close_job(self):
         """关闭 Job Object 句柄（若 aria2c 仍在运行则由内核终止）"""
@@ -295,7 +328,7 @@ class Aria2ProcessManager:
     def _wait_for_rpc(self, timeout: int) -> bool:
         deadline = time.time() + timeout
         attempt = 0
-        while time.time() < deadline:
+        while time.time() < deadline and not self._stop_health.is_set():
             attempt += 1
             if self.process is not None and self.process.poll() is not None:
                 return False  # 进程已退出，无需继续等待
@@ -310,7 +343,8 @@ class Aria2ProcessManager:
     def _start_health_check(self):
         if self._health_thread is not None and self._health_thread.is_alive():
             return
-        self._stop_health.clear()
+        if self._stop_health.is_set():
+            return
         self._health_thread = threading.Thread(
             target=self._health_loop, name="aria2-health", daemon=True
         )
@@ -318,46 +352,23 @@ class Aria2ProcessManager:
 
     def _health_loop(self):
         """每 10 秒探活一次；进程意外退出时自动重启（有次数上限）"""
-        ext_dead_cycles = 0
-        while not self._stop_health.is_set():
-            self._stop_health.wait(10)
-            if self._stop_health.is_set():
-                break
+        while not self._stop_health.wait(10):
             try:
                 if self.is_rpc_alive():
                     self._restart_count = 0
-                    ext_dead_cycles = 0
                     continue
-
-                # RPC 不可达：若我们自己启动的进程已退出，尝试重启
-                if self.process is not None and self.process.poll() is not None:
-                    logger.warning("aria2c 进程已退出（code=%s）", self.process.returncode)
-                    if self._restart_count < self._max_restart:
-                        self._restart_count += 1
-                        logger.info("尝试第 %d 次自动重启 aria2c", self._restart_count)
-                        with self._state_lock:
-                            self.process = None
-                        try:
-                            self.start()
-                        except Exception as e:
-                            logger.error("自动重启失败: %s", e)
-                    else:
-                        logger.error("aria2c 多次退出，停止自动重启，请查看日志")
-                        self._stop_health.set()
-                elif self.process is None:
-                    # 复用的外部 aria2c 消失了（或启动失败），连续两个周期不可达后自行拉起
-                    ext_dead_cycles += 1
-                    if ext_dead_cycles >= 2:
-                        logger.warning("aria2c RPC 持续不可达，尝试自行启动")
-                        ext_dead_cycles = 0
-                        try:
-                            self.start()
-                        except Exception as e:
-                            logger.error("自动拉起 aria2c 失败: %s", e)
-                else:
-                    logger.warning("aria2c RPC 暂时不可达，将在下个周期重试")
-            except Exception as e:
-                logger.error("健康检查异常: %s", e)
+                if self.external:
+                    # 仅等待外部服务恢复，不能接管它的生命周期。
+                    continue
+                if self.process is not None and self.process.poll() is None:
+                    continue
+                if self._restart_count >= self._max_restart:
+                    logger.error("下载引擎三次恢复失败，请检查设置后重试")
+                    return
+                self._restart_count += 1
+                self.start()
+            except Exception:
+                logger.exception("自动恢复下载引擎失败")
 
     # ---------- 日志 ----------
 
@@ -384,7 +395,8 @@ class Aria2ProcessManager:
 def mask_secret(cmd: list) -> list:
     """日志中隐藏 RPC 密钥"""
     return [
-        ("--rpc-secret=***" if str(a).startswith("--rpc-secret=") else a) for a in cmd
+        (a.split("=", 1)[0] + "=***" if a.startswith(("--rpc-secret=", "--all-proxy=", "--bt-tracker="))
+         else a) for a in cmd
     ]
 
 

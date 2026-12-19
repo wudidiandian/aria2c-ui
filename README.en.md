@@ -17,7 +17,7 @@ English | [简体中文](README.md)
 
 ---
 
-Aria2c UI is a desktop download client built on [aria2c](https://github.com/aria2/aria2): a pywebview window + native web frontend + bundled aria2c engine. **A single 18 MB file, runs out of the box, fully offline UI, and all data lives in the user profile directory.**
+Aria2c UI is a desktop download client built on [aria2c](https://github.com/aria2/aria2): a pywebview window + native web frontend + bundled aria2c engine. **A single executable, runs out of the box, fully offline UI, and all data lives in the user profile directory.**
 
 ## Screenshots
 
@@ -39,6 +39,9 @@ Aria2c UI is a desktop download client built on [aria2c](https://github.com/aria
 - **Task management**: pause/resume/remove (including batch), filter by status, open file location
 - **Global settings**: concurrent task count, default connections/splits, global speed limit — applied immediately on save
 - **Process safety**: kernel-level Job Object binding ensures the aria2c engine never becomes an orphan process no matter how the host exits; automatic engine restart on crash
+- **Browser integration**: bundled Chrome / Edge extension — right-click "Download with Aria2cUI" or auto-capture browser downloads (Native Messaging, no local HTTP service)
+- **i18n**: Simplified Chinese / English UI, follows system language by default, switchable in Settings
+- **Proxy support**: follow Windows proxy settings or specify an HTTP proxy for HTTP and HTTPS downloads. SOCKS5 proxy addresses are unsupported.
 - **Delete means deleted**: removed tasks are permanently cleared (tombstone mechanism) and never come back after restart
 
 ## Installation
@@ -131,9 +134,12 @@ aria2c-ui/
 │   │   ├── main.py         # entry: pywebview window + js_api + push thread
 │   │   ├── aria2_client.py # aria2 RPC client (typed errors, idempotent ops)
 │   │   ├── aria2_process.py# process management (Job Object / health check / auto-restart)
+│   │   ├── browser_integration.py # browser extension integration (Native Messaging registration)
 │   │   ├── config.py       # configuration (%APPDATA%\Aria2cUI)
 │   │   ├── history.py      # task history + deletion tombstones
 │   │   └── models.py       # Pydantic models
+│   ├── extension/          # Chrome / Edge browser extension (MV3)
+│   ├── native_host/        # Native Messaging Host (browser → aria2 RPC bridge)
 │   └── frontend/           # web frontend (zero dependencies, offline)
 ├── assets/                 # icon source and .ico
 ├── build.py                # build script
@@ -146,8 +152,8 @@ aria2c-ui/
 - [x] Windows single-file portable build
 - [x] BT enhancements: torrent files, seeding management
 - [x] Selective file download for multi-file torrents
-- [ ] Browser integration (extension to capture downloads)
-- [ ] i18n / localization
+- [x] Browser integration (Chrome / Edge extension)
+- [x] i18n (Simplified Chinese / English)
 - [ ] Linux / macOS support (platform-specific engine binaries and process management; architecture ready)
 - [ ] Download queue ordering and batch editing
 

@@ -17,6 +17,9 @@ a = Analysis(
     datas=[
         # 前端静态文件（css/js）
         ('src/frontend', 'src/frontend'),
+        # 浏览器扩展（设置页「安装浏览器集成」复制到 %APPDATA%）
+        ('src/extension', 'src/extension'),
+        ('build/host-dist/Aria2cUINativeHost', 'native_host'),
         # aria2c 可执行文件
         ('aria2c/aria2c.exe', 'aria2c'),
     ],
@@ -30,6 +33,7 @@ a = Analysis(
         'src.backend.history',
         'src.backend.aria2_client',
         'src.backend.aria2_process',
+        'src.backend.browser_integration',
     ],
     hookspath=[],
     hooksconfig={},

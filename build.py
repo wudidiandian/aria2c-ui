@@ -9,6 +9,7 @@ import sys
 import shutil
 import subprocess
 from pathlib import Path
+from src import __version__
 
 _ROOT = Path(__file__).parent
 
@@ -88,12 +89,7 @@ def build():
     if not download_aria2c():
         print("警告：aria2c.exe 不存在，打包后的程序将无法启动下载引擎")
 
-    # 清理
-    clean_build()
-
-    # 安装依赖（含 PyInstaller 等构建依赖）
-    print("安装依赖...")
-    subprocess.run([build_python(), '-m', 'pip', 'install', '-r', 'requirements-dev.txt'], check=True)
+    build_nativehost()
 
     # 使用 PyInstaller 构建
     print("构建可执行文件...")
@@ -124,18 +120,19 @@ def build_onefile():
     if not Path('aria2c/aria2c.exe').exists():
         print("警告：aria2c.exe 不存在")
 
-    # 清理
-    clean_build()
+    build_nativehost()
 
     # 构建单文件
     # 注意：--paths . 必须保留，src.backend.* 包需要从项目根解析
     cmd = [
         build_python(), '-m', 'PyInstaller',
-        '--onefile',
+        '--onefile', '--noconfirm',
         '--windowed',
         '--name', 'Aria2cUI',
         '--paths', '.',
         '--add-data', 'src/frontend;src/frontend',
+        '--add-data', 'src/extension;src/extension',
+        '--add-data', 'build/host-dist/Aria2cUINativeHost;native_host',
         '--add-data', 'aria2c/aria2c.exe;aria2c',
         '--hidden-import', 'pydantic',
         '--hidden-import', 'requests',
@@ -146,6 +143,7 @@ def build_onefile():
         '--hidden-import', 'src.backend.history',
         '--hidden-import', 'src.backend.aria2_client',
         '--hidden-import', 'src.backend.aria2_process',
+        '--hidden-import', 'src.backend.browser_integration',
     ]
 
     icon = Path('assets/icon.ico')
@@ -162,6 +160,19 @@ def build_onefile():
         print(f"输出: {out.absolute()} ({out.stat().st_size / 1 / 1024 / 1024:.1f} MB)")
     else:
         print("构建失败，未找到输出文件")
+
+
+def build_nativehost():
+    """先构建独立控制台 Host，主程序将整个目录作为专用资源打包。"""
+    subprocess.run([
+        build_python(), '-m', 'PyInstaller', '--noconfirm',
+        '--workpath', 'build/nativehost', '--distpath', 'build/host-dist',
+        'Aria2cUINativeHost.spec',
+    ], check=True)
+    host = Path('build/host-dist/Aria2cUINativeHost/Aria2cUINativeHost.exe')
+    if not host.is_file():
+        raise FileNotFoundError(host)
+    print("Native Host:", host)
 
 
 def run_dev():
@@ -222,7 +233,7 @@ def build_installer():
     try:
         # 使用 utf-8 编码并忽略错误，避免中文 Windows 编码问题
         result = subprocess.run(
-            [iscc, 'setup.iss'], 
+            [iscc, f'/DMyAppVersion={__version__}', 'setup.iss'],
             capture_output=True, 
             text=True, 
             encoding='utf-8', 
@@ -232,7 +243,7 @@ def build_installer():
             print("\n" + "="*50)
             print("安装包构建成功！")
             print("="*50)
-            print(f"输出文件: {Path('installer/Aria2cUI-1.0.0-Setup.exe').absolute()}")
+            print("输出文件:", Path(f"installer/Aria2cUI-{__version__}-Setup.exe").absolute())
             return True
         else:
             print("编译失败！")
@@ -253,11 +264,12 @@ if __name__ == '__main__':
     import argparse
     
     parser = argparse.ArgumentParser(description='Aria2c UI 构建工具')
-    parser.add_argument('command', choices=['build', 'onefile', 'clean', 'dev', 'installer'], 
-                       help='构建命令: build(文件夹模式), onefile(单文件), clean(清理), dev(开发运行), installer(安装包)')
-    
+    parser.add_argument('command',
+                       choices=['build', 'onefile', 'clean', 'dev', 'installer', 'nativehost'],
+                       help='构建命令: build(文件夹模式), onefile(单文件), clean(清理), dev(开发运行), installer(安装包), nativehost(浏览器扩展 host)')
+
     args = parser.parse_args()
-    
+
     if args.command == 'build':
         build()
     elif args.command == 'onefile':
@@ -268,4 +280,6 @@ if __name__ == '__main__':
     elif args.command == 'dev':
         run_dev()
     elif args.command == 'installer':
-        build_installer()
+        sys.exit(0 if build_installer() else 1)
+    elif args.command == 'nativehost':
+        build_nativehost()

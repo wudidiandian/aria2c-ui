@@ -1,1 +1,1 @@
-# Aria2c UI 项目包
+__version__ = "1.4.0"

@@ -12,7 +12,7 @@
       <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2">
         <path d="M12 3v12m0 0l-4-4m4 4l4-4M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/>
       </svg>
-      <span>下载器</span>
+      <span data-i18n="app.title">下载器</span>
     </div>
 
     <div class="conn" id="connStatus">
@@ -20,7 +20,7 @@
       <span id="connText">连接中…</span>
     </div>
 
-    <div class="global-speed" id="globalSpeed" title="总下载速度">
+    <div class="global-speed" id="globalSpeed" title="总下载速度" data-i18n-title="app.speedTitle">
       <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2">
         <path d="M12 17V3m0 14l-5-5m5 5l5-5"/>
       </svg>
@@ -28,21 +28,21 @@
     </div>
 
     <div class="topbar-actions">
-      <button class="btn ghost" id="btnResumeAll" title="继续全部">
+      <button class="btn ghost" id="btnResumeAll" title="继续全部" data-i18n="btn.resumeAll" data-i18n-title="btn.resumeAll">
         <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><polygon points="6 3 20 12 6 21 6 3" fill="currentColor" stroke="none"/></svg>
         全部继续
       </button>
-      <button class="btn ghost" id="btnPauseAll" title="暂停全部">
+      <button class="btn ghost" id="btnPauseAll" title="暂停全部" data-i18n="btn.pauseAll" data-i18n-title="btn.pauseAll">
         <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor"><rect x="5" y="4" width="4" height="16" rx="1"/><rect x="15" y="4" width="4" height="16" rx="1"/></svg>
         全部暂停
       </button>
-      <button class="btn ghost" id="btnSettings" title="设置">
+      <button class="btn ghost" id="btnSettings" title="设置" data-i18n="btn.settings" data-i18n-title="btn.settings">
         <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2">
           <circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .34 1.87l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.7 1.7 0 0 0-1.87-.34 1.7 1.7 0 0 0-1 1.55V22a2 2 0 1 1-4 0v-.09a1.7 1.7 0 0 0-1.1-1.55 1.7 1.7 0 0 0-1.88.34l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.7 1.7 0 0 0 .34-1.88 1.7 1.7 0 0 0-1.55-1H3a2 2 0 1 1 0-4h.09a1.7 1.7 0 0 0 1.55-1.1 1.7 1.7 0 0 0-.34-1.88l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.7 1.7 0 0 0 1.88.34H10a1.7 1.7 0 0 0 1-1.55V3a2 2 0 1 1 4 0v.09a1.7 1.7 0 0 0 1 1.55 1.7 1.7 0 0 0 1.88-.34l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.7 1.7 0 0 0-.34 1.88V10a1.7 1.7 0 0 0 1.55 1H21a2 2 0 1 1 0 4h-.09a1.7 1.7 0 0 0-1.54 1z"/>
         </svg>
         设置
       </button>
-      <button class="btn primary" id="btnNewTask">
+      <button class="btn primary" id="btnNewTask" data-i18n="btn.newTask">
         <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12h14"/></svg>
         新建任务
       </button>
@@ -54,12 +54,12 @@
   </div>
 
   <nav class="filters" id="filters">
-    <button class="filter active" data-filter="all">全部 <span class="count" data-count="all">0</span></button>
-    <button class="filter" data-filter="active">下载中 <span class="count" data-count="active">0</span></button>
-    <button class="filter" data-filter="waiting">等待中 <span class="count" data-count="waiting">0</span></button>
-    <button class="filter" data-filter="paused">已暂停 <span class="count" data-count="paused">0</span></button>
-    <button class="filter" data-filter="complete">已完成 <span class="count" data-count="complete">0</span></button>
-    <button class="filter" data-filter="error">出错 <span class="count" data-count="error">0</span></button>
+    <button class="filter active" data-filter="all"><span data-i18n="filter.all">全部</span> <span class="count" data-count="all">0</span></button>
+    <button class="filter" data-filter="active"><span data-i18n="filter.active">下载中</span> <span class="count" data-count="active">0</span></button>
+    <button class="filter" data-filter="waiting"><span data-i18n="filter.waiting">等待中</span> <span class="count" data-count="waiting">0</span></button>
+    <button class="filter" data-filter="paused"><span data-i18n="filter.paused">已暂停</span> <span class="count" data-count="paused">0</span></button>
+    <button class="filter" data-filter="complete"><span data-i18n="filter.complete">已完成</span> <span class="count" data-count="complete">0</span></button>
+    <button class="filter" data-filter="error"><span data-i18n="filter.error">出错</span> <span class="count" data-count="error">0</span></button>
   </nav>
 
   <main class="task-list" id="taskList"></main>
@@ -68,20 +68,20 @@
     <svg viewBox="0 0 24 24" width="48" height="48" fill="none" stroke="currentColor" stroke-width="1.5">
       <path d="M12 3v12m0 0l-4-4m4 4l4-4M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/>
     </svg>
-    <p>暂无下载任务</p>
-    <button class="btn primary" id="btnEmptyNew">新建下载任务</button>
+    <p data-i18n="empty.desc">暂无下载任务</p>
+    <button class="btn primary" id="btnEmptyNew" data-i18n="empty.new">新建下载任务</button>
   </div>
 
   <!-- 新建任务 -->
   <div class="modal-mask hidden" id="newTaskModal">
     <div class="modal">
       <div class="modal-head">
-        <h3>新建下载任务</h3>
+        <h3 data-i18n="newTask.title">新建下载任务</h3>
         <button class="icon-btn" data-close="newTaskModal">✕</button>
       </div>
       <div class="form">
         <div class="torrent-row">
-          <button class="btn ghost" id="btnChooseTorrent">
+          <button class="btn ghost" id="btnChooseTorrent" data-i18n="newTask.torrent">
             <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3v12m0 0l-4-4m4 4l4-4M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg>
             添加种子文件（.torrent）
           </button>
@@ -90,26 +90,33 @@
         <div id="torrentFiles" hidden>
           <div class="file-select" id="newFilesScope">
             <div class="file-list-head">
-              <label class="file-master-wrap"><input type="checkbox" class="file-master"> 全选</label>
+              <label class="file-master-wrap"><input type="checkbox" class="file-master"> <span data-i18n="newTask.selectAll">全选</span></label>
               <span class="file-summary"></span>
             </div>
             <div class="file-list" id="newFileList"></div>
           </div>
-          <p class="hint">仅下载勾选的文件，未勾选的文件不会占用磁盘空间</p>
+          <p class="hint" data-i18n="newTask.hintFiles">仅下载勾选的文件，未勾选的文件不会占用磁盘空间</p>
         </div>
-        <div class="divider"><span>或粘贴链接</span></div>
-        <label>下载链接（每行一个，每个链接创建一个独立任务）</label>
-        <textarea id="taskUrls" rows="5" placeholder="每行一个链接，每行将创建为独立任务&#10;https://example.com/file.zip&#10;magnet:?xt=urn:btih:...（支持磁力/BT）"></textarea>
+        <div class="divider"><span data-i18n="newTask.orPaste">或粘贴链接</span></div>
+        <label data-i18n="newTask.urlsLabel">下载链接（每行一个，每个链接创建一个独立任务）</label>
+        <textarea id="taskUrls" rows="5" placeholder="每行一个链接，每行将创建为独立任务&#10;https://example.com/file.zip&#10;magnet:?xt=urn:btih:...（支持磁力/BT）" data-i18n-placeholder="newTask.urlsPlaceholder"></textarea>
 
-        <label>保存目录</label>
+        <div id="hfOptions" hidden>
+          <p class="hint" data-i18n="hf.hint"></p>
+          <div class="row">
+            <button class="btn ghost" type="button" data-hf-count="1" data-i18n="hf.single">单连接</button>
+            <button class="btn ghost" type="button" data-hf-count="4" data-i18n="hf.four">4 路下载</button>
+          </div>
+        </div>
+        <label data-i18n="newTask.saveDir">保存目录</label>
         <div class="row">
-          <input type="text" id="taskSaveDir" readonly placeholder="使用默认目录">
-          <button class="btn ghost" id="btnChooseDir">选择</button>
+          <input type="text" id="taskSaveDir" readonly placeholder="使用默认目录" data-i18n-placeholder="newTask.defaultDir">
+          <button class="btn ghost" id="btnChooseDir" data-i18n="btn.choose">选择</button>
         </div>
 
         <div class="field-row">
           <div class="field">
-            <label>连接数</label>
+            <label data-i18n="newTask.connections">连接数</label>
             <div class="stepper">
               <button type="button" data-step="connections" data-delta="-1">−</button>
               <input type="number" id="taskConnections" min="1" max="16" value="16">
@@ -117,7 +124,7 @@
             </div>
           </div>
           <div class="field">
-            <label>分片数</label>
+            <label data-i18n="newTask.splits">分片数</label>
             <div class="stepper">
               <button type="button" data-step="splits" data-delta="-1">−</button>
               <input type="number" id="taskSplits" min="1" max="16" value="16">
@@ -128,18 +135,18 @@
 
         <div class="field-row">
           <div class="field">
-            <label>单任务限速（可选，如 10M / 500K）</label>
-            <input type="text" id="taskMaxSpeed" placeholder="不限速">
+            <label data-i18n="newTask.maxSpeed">单任务限速（可选，如 10M / 500K）</label>
+            <input type="text" id="taskMaxSpeed" placeholder="不限速" data-i18n-placeholder="newTask.maxSpeedPh">
           </div>
           <div class="field" id="filenameField">
-            <label>文件名（仅单链接时可指定）</label>
-            <input type="text" id="taskFilename" placeholder="自动识别">
+            <label data-i18n="newTask.filename">文件名（仅单链接时可指定）</label>
+            <input type="text" id="taskFilename" placeholder="自动识别" data-i18n-placeholder="newTask.filenamePh">
           </div>
         </div>
       </div>
       <div class="modal-actions">
-        <button class="btn ghost" data-close="newTaskModal">取消</button>
-        <button class="btn primary" id="btnSubmitTask">创建任务</button>
+        <button class="btn ghost" data-close="newTaskModal" data-i18n="btn.cancel">取消</button>
+        <button class="btn primary" id="btnSubmitTask" data-i18n="btn.create">创建任务</button>
       </div>
     </div>
   </div>
@@ -148,88 +155,124 @@
   <div class="modal-mask hidden" id="settingsModal">
     <div class="modal">
       <div class="modal-head">
-        <h3>设置</h3>
+        <h3 data-i18n="settings.title">设置</h3>
         <button class="icon-btn" data-close="settingsModal">✕</button>
       </div>
       <div class="form">
         <div class="field">
-          <label>默认下载目录</label>
+          <label data-i18n="settings.language">语言</label>
+          <select id="cfgLanguage">
+            <option value="" data-i18n="settings.langAuto">跟随系统</option>
+            <option value="zh-CN">简体中文</option>
+            <option value="en">English</option>
+          </select>
+        </div>
+        <div class="field">
+          <label data-i18n="settings.downloadDir">默认下载目录</label>
           <div class="dir-row">
             <input type="text" id="cfgDownloadDir" readonly>
-            <button class="btn ghost" id="btnCfgBrowse">浏览</button>
+            <button class="btn ghost" id="btnCfgBrowse" data-i18n="btn.browse">浏览</button>
           </div>
         </div>
         <div class="field-row">
           <div class="field">
-            <label>默认连接数 (1-16)</label>
+            <label data-i18n="settings.connections">默认连接数 (1-16)</label>
             <input type="number" id="cfgConnections" min="1" max="16">
           </div>
           <div class="field">
-            <label>默认分片数 (1-16)</label>
+            <label data-i18n="settings.splits">默认分片数 (1-16)</label>
             <input type="number" id="cfgSplits" min="1" max="16">
           </div>
         </div>
         <div class="field-row">
           <div class="field">
-            <label>同时下载任务数 (1-20)</label>
+            <label data-i18n="settings.concurrent">同时下载任务数 (1-20)</label>
             <input type="number" id="cfgConcurrent" min="1" max="20">
           </div>
           <div class="field">
-            <label>全局限速（如 10M，留空不限）</label>
-            <input type="text" id="cfgLimit" placeholder="不限速">
+            <label data-i18n="settings.limit">全局限速（如 10M，留空不限）</label>
+            <input type="text" id="cfgLimit" placeholder="不限速" data-i18n-placeholder="settings.limitPh">
           </div>
         </div>
-        <div class="section-title">BT / 做种</div>
+        <div class="field-row">
+          <div class="field">
+            <label data-i18n="settings.proxyMode">下载代理（海外资源需要）</label>
+            <select id="cfgProxyMode">
+              <option value="none" data-i18n="settings.proxyNone">不使用代理</option>
+              <option value="system" data-i18n="settings.proxySystem">跟随系统代理</option>
+              <option value="manual" data-i18n="settings.proxyManual">手动指定代理</option>
+            </select>
+          </div>
+          <div class="field" id="proxyUrlField">
+            <label data-i18n="settings.proxyUrl">代理服务器地址</label>
+            <input type="text" id="cfgProxyUrl" placeholder="http://127.0.0.1:7890" data-i18n-placeholder="settings.proxyUrlPh">
+          </div>
+        </div>
+        <div class="section-title" data-i18n="settings.sectionBT">BT / 做种</div>
         <div class="field">
-          <label>分享模式（下载完成后如何回馈社区）</label>
+          <label data-i18n="settings.shareMode">分享模式（下载完成后如何回馈社区）</label>
           <div class="preset-group" id="seedPresetGroup">
             <div class="preset-card" data-preset="none" tabindex="0">
-              <div class="preset-head"><span class="preset-name">不分享资源</span><span class="preset-tag off">几乎不上传</span></div>
-              <div class="preset-desc">下载完成即停止上传。不回馈社区：冷门资源可能因此无人供给，部分站点会限制这类"只下不上"的用户。</div>
+              <div class="preset-head"><span class="preset-name" data-i18n="seed.none.name">不分享资源</span><span class="preset-tag off" data-i18n="seed.none.tag">几乎不上传</span></div>
+              <div class="preset-desc" data-i18n="seed.none.desc">下载完成即停止上传。不回馈社区：冷门资源可能因此无人供给，部分站点会限制这类"只下不上"的用户。</div>
             </div>
             <div class="preset-card" data-preset="standard" tabindex="0">
-              <div class="preset-head"><span class="preset-name">标准分享资源</span><span class="preset-tag rec">推荐</span></div>
-              <div class="preset-desc">上传量达到下载量的 100% 后自动停止（分享率 1.0）。下载多少回馈多少，是维持社区资源健康的基本线。</div>
+              <div class="preset-head"><span class="preset-name" data-i18n="seed.standard.name">标准分享资源</span><span class="preset-tag rec" data-i18n="seed.standard.tag">推荐</span></div>
+              <div class="preset-desc" data-i18n="seed.standard.desc">上传量达到下载量的 100% 后自动停止（分享率 1.0）。下载多少回馈多少，是维持社区资源健康的基本线。</div>
             </div>
             <div class="preset-card" data-preset="deep" tabindex="0">
-              <div class="preset-head"><span class="preset-name">深度分享资源</span><span class="preset-tag max">回馈最多</span></div>
-              <div class="preset-desc">不限量持续做种，直到你删除任务。冷门资源因此保活，私有 PT 站点最欢迎这种用户。</div>
+              <div class="preset-head"><span class="preset-name" data-i18n="seed.deep.name">深度分享资源</span><span class="preset-tag max" data-i18n="seed.deep.tag">回馈最多</span></div>
+              <div class="preset-desc" data-i18n="seed.deep.desc">不限量持续做种，直到你删除任务。冷门资源因此保活，私有 PT 站点最欢迎这种用户。</div>
             </div>
           </div>
         </div>
         <details class="adv-seed" id="seedAdv">
-          <summary>高级：手动指定做种比率与时长</summary>
+          <summary data-i18n="seed.adv">高级：手动指定做种比率与时长</summary>
           <div class="field-row">
             <div class="field">
-              <label>做种比率（0 = 不限）</label>
+              <label data-i18n="seed.ratio">做种比率（0 = 不限）</label>
               <input type="number" id="cfgSeedRatio" min="0" max="100" step="0.1" placeholder="1.0">
             </div>
             <div class="field">
-              <label>做种时长（分钟，0 = 按比率）</label>
+              <label data-i18n="seed.time">做种时长（分钟，0 = 按比率）</label>
               <input type="number" id="cfgSeedTime" min="0" max="10080" placeholder="0">
             </div>
           </div>
-          <p class="hint">比率 = 上传量 ÷ 下载量；两者任一先到达即停止做种。一般无需修改。</p>
+          <p class="hint" data-i18n="seed.hint">比率 = 上传量 ÷ 下载量；两者任一先到达即停止做种。一般无需修改。</p>
         </details>
         <div class="field-row">
           <div class="field">
-            <label>BT 监听端口（如 6881-6999，重启生效）</label>
+            <label data-i18n="settings.btPort">BT 监听端口（如 6881-6999，重启生效）</label>
             <input type="text" id="cfgBtPort" placeholder="6881-6999">
           </div>
           <div class="field">
-            <label>DHT（公网节点发现）</label>
-            <label class="check-row"><input type="checkbox" id="cfgDht"> 启用 DHT（关闭后仅依赖 tracker）</label>
+            <label data-i18n="settings.dht">DHT（公网节点发现）</label>
+            <label class="check-row"><input type="checkbox" id="cfgDht"> <span data-i18n="settings.dhtLabel">启用 DHT（关闭后仅依赖 tracker）</span></label>
           </div>
         </div>
         <div class="field">
-          <label>附加 Tracker（每行一个，可留空）</label>
+          <label data-i18n="settings.trackers">附加 Tracker（每行一个，可留空）</label>
           <textarea id="cfgTrackers" rows="3" placeholder="udp://tracker.example.com:6969/announce"></textarea>
         </div>
-        <p class="hint">提示：RPC 端口等高级配置请编辑 %APPDATA%\Aria2cUI\config.json（重启后生效）</p>
+        <div class="section-title" data-i18n="settings.browser.title">浏览器扩展</div>
+        <div class="field">
+          <div class="browser-status-row" id="browserStatusRow">
+            <span class="browser-chip" id="browserChrome"><span data-i18n="browser.status.chrome">Chrome</span><span class="dot" id="browserChromeDot"></span></span>
+            <span class="browser-chip" id="browserEdge"><span data-i18n="browser.status.edge">Edge</span><span class="dot" id="browserEdgeDot"></span></span>
+          </div>
+          <button class="btn ghost" id="btnInstallBrowser" data-i18n="browser.install">安装 / 修复浏览器集成</button>
+          <p class="hint" id="browserGuide" data-i18n="browser.guide">手动加载扩展：打开 chrome://extensions → 开启「开发者模式」→「加载已解压的扩展程序」→ 选择下方路径：</p>
+          <div class="row ext-path-row">
+            <input type="text" id="browserExtPath" readonly>
+            <button class="btn ghost" id="btnCopyExtPath" data-i18n="browser.copyPath">复制路径</button>
+          </div>
+          <p class="hint" data-i18n="browser.note">提示：自动拦截无法携带网站登录 Cookie，需登录的站点请关闭接管并用浏览器下载。</p>
+        </div>
+        <p class="hint" data-i18n="settings.hint">提示：RPC 端口等高级配置请编辑 %APPDATA%\Aria2cUI\config.json（重启后生效）</p>
       </div>
       <div class="modal-actions">
         <span class="app-version" id="appVersion"></span>
-        <button class="btn primary" id="btnSaveConfig">保存</button>
+        <button class="btn primary" id="btnSaveConfig" data-i18n="btn.save">保存</button>
       </div>
     </div>
   </div>
@@ -238,27 +281,28 @@
   <div class="modal-mask hidden" id="btFilesModal">
     <div class="modal">
       <div class="modal-head">
-        <h3>选择下载文件</h3>
+        <h3 data-i18n="btfiles.title">选择下载文件</h3>
         <button class="icon-btn" data-close="btFilesModal">✕</button>
       </div>
       <div class="bt-files-name" id="btFilesName"></div>
       <div class="file-select">
         <div class="file-list-head">
-          <label class="file-master-wrap"><input type="checkbox" class="file-master" id="btFileMaster"> 全选</label>
+          <label class="file-master-wrap"><input type="checkbox" class="file-master" id="btFileMaster"> <span data-i18n="newTask.selectAll">全选</span></label>
           <span class="file-summary" id="btFileSummary"></span>
         </div>
         <div class="file-list" id="btFileList"></div>
       </div>
-      <p class="hint">修改后任务会自动暂停并继续；未勾选的文件不会下载，已下载的部分会保留在磁盘上</p>
+      <p class="hint" data-i18n="btfiles.hint">修改后任务会自动暂停并继续；未勾选的文件不会下载，已下载的部分会保留在磁盘上</p>
       <div class="modal-actions">
-        <button class="btn ghost" data-close="btFilesModal">取消</button>
-        <button class="btn primary" id="btnSaveFiles">保存</button>
+        <button class="btn ghost" data-close="btFilesModal" data-i18n="btn.cancel">取消</button>
+        <button class="btn primary" id="btnSaveFiles" data-i18n="btn.save">保存</button>
       </div>
     </div>
   </div>
 
   <div class="toasts" id="toasts"></div>
 
+  <script src="js/i18n.js"></script>
   <script src="js/app.js"></script>
 </body>
 </html>

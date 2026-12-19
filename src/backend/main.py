@@ -2,9 +2,7 @@ import json
 import logging
 import os
 import sys
-import time
 import atexit
-import base64
 import threading
 from pathlib import Path
 
@@ -17,12 +15,13 @@ import webview
 
 from src.backend.aria2_client import aria2_client, Aria2Error
 from src.backend.aria2_process import aria2_manager
-from src.backend.config import config_manager
+from src.backend import browser_integration
+from src.backend.config import config_manager, parse_limit
 from src.backend.history import HistoryStore
 from src.backend.models import AppConfig, DownloadTaskCreate, DownloadTask
 from src.backend.torrent_parser import parse_torrent, TorrentParseError
 
-APP_VERSION = "1.3.0"
+from src import __version__ as APP_VERSION
 APP_TITLE = "Aria2c 下载器"
 
 logger = logging.getLogger("aria2c-ui")
@@ -37,6 +36,10 @@ class _Aria2StartState:
 
 
 aria2_start_state = _Aria2StartState()
+closing = threading.Event()
+close_lock = threading.Lock()
+settings_lock = threading.Lock()
+push_thread = None
 
 # 任务历史：aria2 会话不保存已完成任务，用本地文件补齐跨重启可见性
 history_store = HistoryStore(config_manager.data_dir / "history.json")
@@ -111,7 +114,7 @@ class Api:
 
         payload = {
             "config": config_manager.public_config(),
-            "tasks": [],
+            "history_warning": history_store.warning,
             "stats": {
                 "download_speed": 0, "upload_speed": 0,
                 "num_active": 0, "num_waiting": 0, "num_stopped": 0,
@@ -129,7 +132,8 @@ class Api:
             payload["stats"] = aria2_client.get_global_stats().model_dump()
             payload["aria2"] = {"ok": True, "error": None, "starting": False}
         except Aria2Error as e:
-            payload["aria2"] = {"ok": False, "error": str(e), "starting": False}
+            payload["aria2"]["error"] = aria2_start_state.error or str(e)
+            payload.setdefault("tasks", history_store.entries())
         return payload
 
     # ---- 任务操作 ----
@@ -139,20 +143,22 @@ class Api:
         save_dir = safe_save_dir(task.save_dir)
         if save_dir != task.save_dir:
             task.save_dir = save_dir
-        gids = aria2_client.add_task(task)
-        return {"gids": gids, "count": len(gids), "message": f"已创建 {len(gids)} 个任务"}
+        gids, failed = aria2_client.add_batch(task)
+        return {"gids": gids, "count": len(gids), "failed": failed}
 
     def pause_task(self, gid: str):
         aria2_client.pause_task(gid)
         return {"message": "任务已暂停"}
 
     def resume_task(self, gid: str):
-        aria2_client.resume_task(gid)
-        return {"message": "任务已继续"}
+        status = aria2_client.resume_task(gid)
+        return {"status": status, "message": {"waiting": "已进入队列", "complete": "任务已完成",
+                                               "active": "任务已继续"}[status]}
 
     def remove_task(self, gid: str):
         aria2_client.remove_task(gid)
-        history_store.remove(gid)
+        if not history_store.remove(gid):
+            raise ValueError("引擎已删除任务，但历史记录保存失败")
         return {"message": "任务已删除"}
 
     def pause_all(self):
@@ -201,7 +207,10 @@ class Api:
             raise ValueError(str(e))
 
     def create_torrent_task(self, payload: dict):
-        """从 .torrent 种子文件创建 BT 任务（含做种参数与文件选择）"""
+        with aria2_client.creation_lock:
+            return self._create_torrent(payload)
+
+    def _create_torrent(self, payload):
         torrent_path = self._validated_torrent_path(payload.get("path"))
         try:
             meta = parse_torrent(str(torrent_path))
@@ -213,10 +222,7 @@ class Api:
         # 创建前先查活动/等待任务的 infohash，重复则给出可操作的提示
         info_hash = meta.get("info_hash")
         if info_hash:
-            try:
-                existing = aria2_client.get_bt_infohashes()
-            except Aria2Error:
-                existing = set()
+            existing = aria2_client.get_bt_infohashes()
             if info_hash in existing:
                 raise ValueError(
                     "该种子已存在下载任务（同一种子不能同时下载两次）。"
@@ -230,7 +236,8 @@ class Api:
                 select_file = [int(i) for i in select_file]
             except (TypeError, ValueError):
                 raise ValueError("文件选择参数无效")
-            if not select_file or any(i < 1 for i in select_file) or len(set(select_file)) != len(select_file):
+            if (not select_file or any(i < 1 or i > len(meta["files"]) for i in select_file)
+                    or len(set(select_file)) != len(select_file)):
                 raise ValueError("请至少选择一个有效文件")
 
         save_dir = safe_save_dir(payload.get("save_dir"))
@@ -297,9 +304,9 @@ class Api:
         if any(i < 1 for i in indices):
             raise ValueError("文件选择参数无效")
 
-        detail = aria2_client.get_task_status(gid, ["status", "bittorrent"])
-        if not (detail.get("bittorrent") or {}):
-            raise ValueError("仅 BT 任务支持修改文件选择")
+        detail = self.get_task_files(gid)
+        if indices[-1] > len(detail["files"]):
+            raise ValueError("文件索引超出范围")
         status = detail.get("status")
         if status not in ("active", "waiting", "paused"):
             raise ValueError("当前任务状态不支持修改文件选择")
@@ -312,30 +319,33 @@ class Api:
             aria2_client.change_option(
                 gid, {"select-file": ",".join(str(i) for i in indices)}
             )
-        except Exception:
+            actual = self.get_task_files(gid)["files"]
+            if [f["index"] for f in actual if f["selected"]] != indices:
+                raise ValueError("引擎未应用文件选择，请重试")
+        finally:
             if was_active:
                 try:
                     aria2_client.resume_task(gid)
-                except Aria2Error:
-                    pass
-            raise
-        if was_active:
-            try:
-                aria2_client.resume_task(gid)
-            except Aria2Error:
-                pass  # 继续失败不阻塞：用户可手动继续
+                except Aria2Error as exc:
+                    raise ValueError("未能恢复下载，请检查文件选择并手动继续") from exc
         return {"message": "文件选择已更新"}
 
     # ---- 配置 ----
 
     def save_config(self, payload: dict):
+        with settings_lock:
+            return self._save_config(payload)
+
+    def _save_config(self, payload):
         current = config_manager.config
         data = current.model_dump()
 
         # 只接受前端允许修改的字段，端口/密钥等敏感项不可通过前端篡改
         allowed = {
+            "language",
             "default_download_dir", "default_connections", "default_splits",
             "max_concurrent_downloads", "max_overall_download_limit",
+            "proxy_mode", "proxy_url",
             "bt_seed_ratio", "bt_seed_time", "bt_listen_port",
             "bt_enable_dht", "bt_trackers",
         }
@@ -343,32 +353,48 @@ class Api:
             data[key] = payload[key]
 
         updated = AppConfig(**data)
+        config_manager.validate(updated)
+        safe_save_dir(updated.default_download_dir)
         if not config_manager.save_config(updated):
             raise ValueError("配置写入失败，请检查 %APPDATA%/Aria2cUI 目录权限")
 
-        # 立即同步可热更新的选项到 aria2
-        hot_updated = False
-        if aria2_manager.is_running():
+        result = {"config": config_manager.public_config(), "message": "配置已保存"}
+        if not aria2_manager.is_running() and not aria2_manager.external:
             try:
-                options = {
-                    "max-concurrent-downloads": str(updated.max_concurrent_downloads),
-                    # BT 做种选项支持热更新（按任务对新建/后续任务生效）
-                    "seed-ratio": str(updated.bt_seed_ratio),
-                    "seed-time": str(updated.bt_seed_time),
-                }
-                if updated.max_overall_download_limit:
-                    options["max-overall-download-limit"] = updated.max_overall_download_limit
-                if updated.bt_trackers is not None:
-                    trackers = ",".join(
-                        t.strip() for t in updated.bt_trackers.splitlines() if t.strip()
-                    )
-                    options["bt-tracker"] = trackers
-                aria2_client.change_global_option(options)
-                hot_updated = True
-            except Aria2Error as e:
-                return {"message": f"配置已保存，但同步到 aria2 失败: {e}"}
-        note = "" if hot_updated else "（BT 选项将在重启应用后生效）"
-        return {"message": f"配置已保存{note}"}
+                aria2_manager.start()
+                aria2_start_state.error = None
+            except Exception as exc:
+                aria2_start_state.error = str(exc)
+                return {**result, "warning": str(exc)}
+        if not aria2_manager.is_running():
+            return {**result, "warning": "下载引擎不可用，请重新启动"}
+        if aria2_manager.external:
+            return {**result, "warning": "已保存。复用外部引擎时不修改其全局设置"}
+
+        options = {
+            "dir": updated.default_download_dir,
+            "split": str(updated.default_splits),
+            "max-connection-per-server": str(updated.default_connections),
+            "max-concurrent-downloads": str(updated.max_concurrent_downloads),
+            "max-overall-download-limit": parse_limit(updated.max_overall_download_limit or "0"),
+            "seed-ratio": str(updated.bt_seed_ratio),
+            "bt-tracker": ",".join(t.strip() for t in (updated.bt_trackers or "").splitlines() if t.strip()),
+            "all-proxy": config_manager.resolve_proxy() or "",
+        }
+        if updated.bt_seed_time:
+            options["seed-time"] = str(max(0, updated.bt_seed_time))
+        try:
+            aria2_client.change_global_option(options)
+            applied = aria2_client.call("aria2.getGlobalOption")
+            if any(applied.get(k, "") != options[k] for k in
+                   ("max-overall-download-limit", "bt-tracker", "max-concurrent-downloads")):
+                result["warning"] = "部分设置未生效，请重试或重启"
+            if (aria2_manager.started_bt != (updated.bt_listen_port, updated.bt_enable_dht)
+                    or (not updated.bt_seed_time and "seed-time" in applied)):
+                result["restart"] = True
+        except Aria2Error as exc:
+            result["warning"] = f"配置已保存，但同步到 aria2 失败，请修正后重试。{exc}"
+        return result
 
     # ---- 原生对话框 / 系统集成 ----
 
@@ -390,9 +416,24 @@ class Api:
     def get_app_version(self):
         return {"app_version": APP_VERSION}
 
+    # ---- 浏览器扩展集成 ----
+
+    def get_browser_integration_status(self) -> dict:
+        return browser_integration.status()
+
+    def install_browser_integration(self) -> dict:
+        """安装/修复 Chrome、Edge 的 Native Messaging 注册与扩展目录"""
+        try:
+            return browser_integration.install()
+        except Exception as e:  # noqa: BLE001 - 转成可读错误给前端
+            logger.exception("浏览器集成安装失败")
+            raise RuntimeError(f"浏览器集成安装失败: {e}") from e
+
 
 def push_loop(window):
     """后端推送线程：轮询 aria2 并将变化推给前端（含 aria2 启动）"""
+    global push_thread
+    push_thread = threading.current_thread()
     # 启动 aria2c（GUI 已显示，失败也继续运行，前端会显示离线状态）
     try:
         aria2_manager.start()
@@ -403,9 +444,9 @@ def push_loop(window):
         aria2_start_state.done.set()
 
     last_signature = None
-    while True:
+    while not closing.is_set():
         payload = {
-            "tasks": [],
+            "history_warning": history_store.warning,
             "stats": {
                 "download_speed": 0, "upload_speed": 0,
                 "num_active": 0, "num_waiting": 0, "num_stopped": 0,
@@ -420,28 +461,35 @@ def push_loop(window):
             payload["aria2"] = {"ok": True, "error": None, "starting": False}
             interval = 1 if stats.num_active else 2
         except Exception as e:
-            payload["aria2"] = {"ok": False, "error": str(e), "starting": False}
+            payload["aria2"] = {"ok": False, "error": aria2_start_state.error or str(e), "starting": False}
             interval = 2
 
         # 内容无变化则跳过推送，降低 evaluate_js 开销
         signature = json.dumps(payload, sort_keys=True, ensure_ascii=False, default=str)
-        if signature != last_signature:
-            last_signature = signature
+        if signature != last_signature and not closing.is_set():
             try:
                 window.evaluate_js(
                     f"window.__push && window.__push({json.dumps(payload, ensure_ascii=False, default=str)})"
                 )
             except Exception as e:
                 logger.debug("推送失败（窗口可能已关闭）: %s", e)
+            else:
+                last_signature = signature
 
-        time.sleep(interval)
+        closing.wait(interval)
 
 
 def on_closed():
     """窗口关闭后的清理：优雅停止 aria2c（保存会话）"""
-    logger.info("应用关闭，正在停止 aria2c...")
-    aria2_manager.stop()
-    aria2_client.close()
+    with close_lock:
+        if closing.is_set():
+            return
+        closing.set()
+        logger.info("应用关闭，正在停止 aria2c...")
+        aria2_manager.stop()
+        if push_thread and push_thread is not threading.current_thread():
+            push_thread.join(timeout=3)
+        aria2_client.close()
 
 
 def main():

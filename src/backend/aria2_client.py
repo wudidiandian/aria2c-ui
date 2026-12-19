@@ -1,4 +1,6 @@
 import re
+import secrets
+import json
 import time
 import base64
 import threading
@@ -7,7 +9,7 @@ from urllib.parse import urlsplit, parse_qs, unquote
 
 import requests
 
-from .config import config_manager
+from .config import config_manager, parse_limit
 from .models import DownloadTask, DownloadTaskCreate, TaskStatus, GlobalStats
 
 # 单次 RPC 超时（本地进程，不需要长超时）
@@ -35,6 +37,8 @@ class Aria2Client:
     def __init__(self):
         self._session: Optional[requests.Session] = None
         self._request_id = 0
+        self.creation_lock = threading.RLock()
+        self._pending = {}
         self._lock = threading.Lock()
         # 磁力任务名称提示：tellStatus 在元数据获取完成前没有文件名，
         # 用创建时的 magnet dn 参数兜底显示（内存态，足够覆盖下载周期）
@@ -43,6 +47,7 @@ class Aria2Client:
     def _get_session(self) -> requests.Session:
         if self._session is None:
             self._session = requests.Session()
+            self._session.trust_env = False
         return self._session
 
     def close(self):
@@ -73,12 +78,15 @@ class Aria2Client:
             "params": rpc_params,
         }
 
+        # 写操作响应丢失时可能已成功，只有只读操作可自动重放。
+        if not method.startswith(("aria2.get", "aria2.tell")):
+            retries = 0
         for attempt in range(retries + 1):
             try:
                 response = self._get_session().post(
                     config_manager.get_rpc_url(), json=payload, timeout=timeout
                 )
-            except (requests.ConnectionError, requests.Timeout) as e:
+            except requests.RequestException as e:
                 if attempt < retries:
                     time.sleep(0.3)
                     continue
@@ -159,7 +167,47 @@ class Aria2Client:
     # ---------- 任务操作 ----------
 
     def add_task(self, task_create: DownloadTaskCreate) -> List[str]:
-        """添加下载任务。每个 URL 一个独立任务，返回 gid 列表。"""
+        gids, failed = self.add_batch(task_create)
+        if failed:
+            raise Aria2Error(f"已创建 {len(gids)} 个任务，{failed[0]['error']}")
+        return gids
+
+    def _create(self, method, params):
+        # 对结果不明的请求保留原 GID。用户重试相同输入时先核对，避免再建一份。
+        key = (method, params[0][0] if method.endswith("Uri") else hash(params[0]),
+               json.dumps(params[-1], sort_keys=True))
+        with self.creation_lock:
+            gid = self._pending.get(key)
+            if gid:
+                try:
+                    existing = self.get_task_status(gid, ["gid"])
+                except Aria2Error as exc:
+                    if not self._benign(str(exc), "is not found"):
+                        raise
+                else:
+                    if existing.get("gid") == gid:
+                        del self._pending[key]
+                        return gid
+            else:
+                gid = secrets.token_hex(8)
+            params[-1]["gid"] = gid
+            try:
+                result = self.call(method, params)
+            except Aria2Unavailable as exc:
+                if len(self._pending) >= 256:
+                    self._pending.pop(next(iter(self._pending)))
+                self._pending[key] = gid
+                try:
+                    result = self.get_task_status(gid, ["gid"]).get("gid")
+                except Aria2Error:
+                    raise Aria2Unavailable(f"无法确认创建结果，请核对任务 {gid} 后再试") from exc
+            if not result:
+                raise Aria2Error("引擎没有返回任务编号")
+            self._pending.pop(key, None)
+            return result
+
+    def add_batch(self, task_create: DownloadTaskCreate):
+        """逐条添加，返回已创建和未成功的任务。"""
         cfg = config_manager.config
         save_dir = task_create.save_dir or cfg.default_download_dir
         # 未显式指定时使用全局配置（设置修改后对新建任务立即生效，无需重启）
@@ -173,9 +221,10 @@ class Aria2Client:
             "min-split-size": "10M",
         }
         if task_create.max_speed:
-            base_options["max-download-limit"] = self._parse_speed(task_create.max_speed)
+            base_options["max-download-limit"] = parse_limit(task_create.max_speed)
 
         gids: List[str] = []
+        failed = []
         for i, url in enumerate(task_create.urls):
             options = dict(base_options)
             is_magnet = url.strip().lower().startswith("magnet:")
@@ -183,22 +232,17 @@ class Aria2Client:
             if task_create.filename and len(task_create.urls) == 1 and not is_magnet:
                 options["out"] = task_create.filename
             try:
-                gid = self.call("aria2.addUri", [[url], options])
-            except Aria2Error:
-                # 前面已成功的任务保留，失败的 URL 抛给前端提示
-                if gids:
-                    raise Aria2Error(
-                        f"已创建 {len(gids)} 个任务，但第 {len(gids) + 1} 个链接创建失败"
-                    )
-                raise
+                gid = self._create("aria2.addUri", [[url], options])
+            except Aria2Error as exc:
+                failed.append({"index": i, "error": str(exc),
+                               "uncertain": isinstance(exc, Aria2Unavailable)})
+                continue
             if gid:
                 gids.append(gid)
                 if is_magnet:
                     self._name_hints[gid] = self._magnet_display_name(url)
 
-        if not gids:
-            raise Aria2Error("创建任务失败")
-        return gids
+        return gids, failed
 
     @staticmethod
     def _magnet_display_name(url: str) -> str:
@@ -231,19 +275,10 @@ class Aria2Client:
         options = {"dir": save_dir or cfg.default_download_dir}
         if select_file:
             options["select-file"] = ",".join(str(i) for i in sorted(set(select_file)))
-        gid = self.call("aria2.addTorrent", [torrent_b64, [], options])
-        return gid
-
-    @staticmethod
-    def _parse_speed(speed: str) -> str:
-        speed = speed.upper().strip()
-        if speed.endswith("K"):
-            return str(int(float(speed[:-1]) * 1024))
-        if speed.endswith("M"):
-            return str(int(float(speed[:-1]) * 1024 * 1024))
-        if speed.endswith("G"):
-            return str(int(float(speed[:-1]) * 1024 * 1024 * 1024))
-        return speed
+        limit = int(self.call("aria2.getGlobalOption").get("rpc-max-request-size", 0))
+        if limit and len(torrent_b64) + len(json.dumps(options)) + 512 > limit:
+            raise Aria2Error("种子编码后超过当前引擎的 RPC 请求上限")
+        return self._create("aria2.addTorrent", [torrent_b64, [], options])
 
     @staticmethod
     def _benign(message: str, *keywords: str) -> bool:
@@ -256,9 +291,6 @@ class Aria2Client:
             self.call("aria2.pause", [gid])
         except Aria2Error as e:
             msg = str(e)
-            # 幂等处理：任务不存在时静默成功，避免重复点击报错
-            if self._benign(msg, "is not found"):
-                return
             if self._benign(msg, "cannot be paused now"):
                 # aria2 拒绝优雅暂停（如任务已在停止过程中），确认结果即可
                 self._ensure_paused(gid)
@@ -280,19 +312,11 @@ class Aria2Client:
             self._force_pause_quiet(gid)
 
     def _status_of(self, gid: str) -> Optional[str]:
-        """查询任务状态，查询失败返回 None"""
-        try:
-            result = self.call("aria2.tellStatus", [gid, ["status"]])
-            return (result or {}).get("status")
-        except Aria2Error:
-            return None
+        return self.get_task_status(gid, ["status"]).get("status")
 
     def _active_gids(self) -> List[str]:
-        try:
-            items = self.call("aria2.tellActive", [["gid"]]) or []
-            return [item.get("gid") for item in items if item.get("gid")]
-        except Aria2Error:
-            return []
+        items = self.call("aria2.tellActive", [["gid"]]) or []
+        return [item["gid"] for item in items if item.get("gid")]
 
     def _force_pause_quiet(self, gid: str) -> None:
         """强制暂停；任务已在停止过程中等无害错误静默处理"""
@@ -304,22 +328,25 @@ class Aria2Client:
             raise
 
     def _ensure_paused(self, gid: str) -> None:
-        """确认任务脱离活动态；最多等 0.8s，仍活动则 forcePause 立即生效"""
-        deadline = time.time() + 0.8
-        while time.time() < deadline:
-            if self._status_of(gid) != "active":
+        for attempt in range(20):
+            status = self._status_of(gid)
+            if status == "paused":
                 return
+            if status not in ("active", "waiting"):
+                raise Aria2Error("任务状态已变化，请刷新后重试")
+            if attempt == 8:
+                self._force_pause_quiet(gid)
             time.sleep(0.1)
-        if self._status_of(gid) == "active":
-            self._force_pause_quiet(gid)
+        raise Aria2Error("尚未确认任务暂停")
 
-    def resume_task(self, gid: str) -> None:
-        try:
+    def resume_task(self, gid: str) -> str:
+        status = self._status_of(gid)
+        if status == "paused":
             self.call("aria2.unpause", [gid])
-        except Aria2Error as e:
-            if self._benign(str(e), "cannot be unpaused now", "is not found"):
-                return
-            raise
+            status = self._status_of(gid)
+        if status not in ("active", "waiting", "complete"):
+            raise Aria2Error("未能继续，请检查任务状态")
+        return status
 
     def resume_all(self) -> None:
         self.call("aria2.unpauseAll")
@@ -383,7 +410,10 @@ class Aria2Client:
         active = self.call("aria2.tellActive") or []
         waiting = self._tell_all("aria2.tellWaiting")
         stopped = self._tell_all("aria2.tellStopped")
-        return [self._parse_task(t) for t in [*active, *waiting, *stopped]]
+        # 在三次查询之间任务可能迁移队列。隐藏已派生实际下载的磁力元数据项。
+        unique = {t["gid"]: t for t in [*active, *waiting, *stopped]
+                  if t.get("gid") and not t.get("followedBy") and t.get("status") != "removed"}
+        return [self._parse_task(t) for t in unique.values()]
 
     def get_global_stats(self) -> GlobalStats:
         result = self.call("aria2.getGlobalStat")
@@ -464,6 +494,7 @@ class Aria2Client:
             error_message=data.get("errorMessage") if status == TaskStatus.ERROR else None,
             num_seeders=num_seeders,
             num_files=len(files) if bittorrent and files else None,
+            upload_length=int(data['uploadLength']) if 'uploadLength' in data else None,
             upload_speed=upload_speed,
             seeding_time=seeding_time,
         )
